@@ -60,19 +60,6 @@ function pointerPos(e) {
 }
 
 canvas.addEventListener('pointerdown', e => {
-  if (now < roundBannerUntil && !gameOver) {
-    ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    ctx.fillRect(150, 150, 300, 80);
-    ctx.fillStyle = '#ffee58';
-    ctx.font = 'bold 42px Arial';
-    ctx.textAlign = 'center';
-    ctx.fillText('WAVE ' + round, 300, 190);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '18px Arial';
-    ctx.fillText('New wave incoming +20 health', 300, 218);
-    ctx.textAlign = 'left';
-  }
-
   if (gameOver) { resetGame(); return; }
   target = pointerPos(e);
 });
@@ -307,12 +294,25 @@ function draw(now) {
   ctx.strokeRect(12, 12, 365, 58);
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 18px Arial';
-  ctx.fillText('STEP 10  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8', 22, 37);
+  ctx.fillText('STEP 11  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8', 22, 37);
 
   ctx.fillStyle = '#37474f';
   ctx.fillRect(22, 48, 335, 12);
   ctx.fillStyle = health > 30 ? '#00e676' : '#ff1744';
   ctx.fillRect(22, 48, 335 * health / 100, 12);
+
+  if (now < roundBannerUntil && !gameOver) {
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(150, 150, 300, 80);
+    ctx.fillStyle = '#ffee58';
+    ctx.font = 'bold 42px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('WAVE ' + round, 300, 190);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '18px Arial';
+    ctx.fillText('New wave incoming +20 health', 300, 218);
+    ctx.textAlign = 'left';
+  }
 
   if (gameOver) {
     ctx.fillStyle = 'rgba(0,0,0,0.72)';
