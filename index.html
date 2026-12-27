@@ -14,7 +14,7 @@
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 
-let player, zombies, bullets, particles, score, health, gameOver;
+let player, zombies, bullets, particles, score, health, gameOver, round, roundBannerUntil;
 let target = null;
 let lastShot = 0, lastSpawn = 0, lastDamage = 0;
 let aimAngle = 0;
@@ -25,6 +25,8 @@ function resetGame() {
   bullets = [];
   particles = [];
   score = 0;
+  round = 1;
+  roundBannerUntil = 0;
   health = 100;
   gameOver = false;
   target = null;
@@ -41,8 +43,8 @@ function spawnZombie() {
     x: side,
     y: 40 + Math.random() * 320,
     r: 20,
-    hp: 3,
-    speed: 0.75 + Math.random() * 0.45,
+    hp: 3 + Math.floor((round - 1) / 2),
+    speed: 0.75 + Math.random() * 0.45 + (round - 1) * 0.08,
     wobble: Math.random() * Math.PI * 2,
     flash: 0
   });
@@ -98,7 +100,8 @@ function update(now) {
   player.x = Math.max(player.r, Math.min(600 - player.r, player.x));
   player.y = Math.max(player.r, Math.min(400 - player.r, player.y));
 
-  if (now - lastSpawn > 2000) {
+  const spawnEvery = Math.max(700, 2000 - (round - 1) * 200);
+  if (now - lastSpawn > spawnEvery) {
     spawnZombie();
     lastSpawn = now;
   }
@@ -147,6 +150,12 @@ function update(now) {
           z.dead = true;
           score++;
           burst(z.x, z.y, '#c6ff00', 18);
+          const newRound = Math.floor(score / 8) + 1;
+          if (newRound > round) {
+            round = newRound;
+            roundBannerUntil = now + 2000;
+            health = Math.min(100, health + 20);
+          }
         }
         break;
       }
@@ -240,7 +249,7 @@ function drawPlayer() {
   ctx.restore();
 }
 
-function draw() {
+function draw(now) {
   drawBackground();
 
   for (const z of zombies) drawZombie(z);
@@ -265,17 +274,30 @@ function draw() {
   ctx.globalAlpha = 1;
 
   ctx.fillStyle = 'rgba(0,0,0,0.55)';
-  ctx.fillRect(12, 12, 190, 58);
+  ctx.fillRect(12, 12, 275, 58);
   ctx.strokeStyle = 'rgba(255,255,255,0.25)';
-  ctx.strokeRect(12, 12, 190, 58);
+  ctx.strokeRect(12, 12, 275, 58);
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 20px Arial';
-  ctx.fillText('STEP 7  Score: ' + score, 22, 37);
+  ctx.fillText('STEP 8  Score: ' + score + '  Round: ' + round, 22, 37);
 
   ctx.fillStyle = '#37474f';
-  ctx.fillRect(22, 48, 160, 12);
+  ctx.fillRect(22, 48, 245, 12);
   ctx.fillStyle = health > 30 ? '#00e676' : '#ff1744';
-  ctx.fillRect(22, 48, 160 * health / 100, 12);
+  ctx.fillRect(22, 48, 245 * health / 100, 12);
+
+  if (now < roundBannerUntil && !gameOver) {
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(150, 150, 300, 80);
+    ctx.fillStyle = '#ffee58';
+    ctx.font = 'bold 42px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('ROUND ' + round, 300, 190);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '18px Arial';
+    ctx.fillText('Zombies are faster +20 health', 300, 218);
+    ctx.textAlign = 'left';
+  }
 
   if (gameOver) {
     ctx.fillStyle = 'rgba(0,0,0,0.72)';
@@ -286,7 +308,7 @@ function draw() {
     ctx.fillText('GAME OVER', 300, 175);
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 26px Arial';
-    ctx.fillText('Score: ' + score, 300, 220);
+    ctx.fillText('Score: ' + score + '  Round: ' + round, 300, 220);
     ctx.font = '20px Arial';
     ctx.fillText('Tap to restart', 300, 260);
     ctx.textAlign = 'left';
@@ -295,7 +317,7 @@ function draw() {
 
 function loop(now) {
   update(now);
-  draw();
+  draw(now);
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
