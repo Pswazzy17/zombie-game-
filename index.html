@@ -145,11 +145,11 @@ function update(now) {
         b.dead = true;
         z.hp--;
         z.flash = 5;
-        burst(z.x, z.y, '#9ccc65', 6);
+        burst(z.x, z.y, '#ce93d8', 6);
         if (z.hp <= 0 && !z.dead) {
           z.dead = true;
           score++;
-          burst(z.x, z.y, '#c6ff00', 18);
+          burst(z.x, z.y, '#76ff03', 18);
           const newRound = Math.floor(score / 8) + 1;
           if (newRound > round) {
             round = newRound;
@@ -200,25 +200,36 @@ function drawZombie(z) {
   ctx.translate(z.x, z.y + bob);
   ctx.rotate(angle);
 
+  ctx.fillStyle = 'rgba(118,255,3,0.14)';
+  ctx.beginPath(); ctx.arc(0, 0, 27, 0, Math.PI * 2); ctx.fill();
+
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
   ctx.beginPath(); ctx.ellipse(0, 18, 20, 7, 0, 0, Math.PI * 2); ctx.fill();
 
-  ctx.strokeStyle = z.flash ? '#ffffff' : '#558b2f';
+  ctx.strokeStyle = z.flash ? '#ffffff' : '#7b1fa2';
   ctx.lineWidth = 8;
   ctx.lineCap = 'round';
   ctx.beginPath(); ctx.moveTo(8, -11); ctx.lineTo(27, -16); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(8, 11); ctx.lineTo(27, 16); ctx.stroke();
 
-  ctx.fillStyle = z.flash ? '#ffffff' : '#33691e';
+  ctx.fillStyle = z.flash ? '#ffffff' : '#4a148c';
   ctx.beginPath(); ctx.arc(0, 0, 20, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = z.flash ? '#ffffff' : '#7cb342';
+  ctx.fillStyle = z.flash ? '#ffffff' : '#9c27b0';
   ctx.beginPath(); ctx.arc(5, 0, 14, 0, Math.PI * 2); ctx.fill();
 
-  ctx.fillStyle = '#ff1744';
+  ctx.shadowColor = '#76ff03';
+  ctx.shadowBlur = 10;
+  ctx.fillStyle = '#76ff03';
   ctx.beginPath(); ctx.arc(12, -5, 3, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.arc(12, 5, 3, 0, Math.PI * 2); ctx.fill();
+  ctx.shadowBlur = 0;
 
-  ctx.strokeStyle = '#1b2a12';
+  ctx.strokeStyle = '#76ff03';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(-8, -10); ctx.lineTo(-2, -3); ctx.lineTo(-7, 3); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-12, 8); ctx.lineTo(-5, 10); ctx.lineTo(-1, 15); ctx.stroke();
+
+  ctx.strokeStyle = '#21002e';
   ctx.lineWidth = 3;
   ctx.beginPath(); ctx.moveTo(15, -4); ctx.lineTo(15, 4); ctx.stroke();
   ctx.restore();
@@ -279,7 +290,7 @@ function draw(now) {
   ctx.strokeRect(12, 12, 275, 58);
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 20px Arial';
-  ctx.fillText('STEP 8  Score: ' + score + '  Round: ' + round, 22, 37);
+  ctx.fillText('STEP 9  Score: ' + score + '  Round: ' + round, 22, 37);
 
   ctx.fillStyle = '#37474f';
   ctx.fillRect(22, 48, 245, 12);
