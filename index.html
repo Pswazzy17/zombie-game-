@@ -18,6 +18,28 @@ let player, zombies, bullets, particles, score, health, gameOver, round, roundKi
 let target = null;
 let lastShot = 0, lastSpawn = 0, lastDamage = 0;
 let aimAngle = 0;
+let audioCtx = null;
+
+function playTone(freq, endFreq, duration, type, volume) {
+  if (!audioCtx) return;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(30, endFreq), audioCtx.currentTime + duration);
+  gain.gain.setValueAtTime(volume, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + duration);
+}
+function soundShoot() { playTone(720, 180, 0.08, 'square', 0.05); }
+function soundHit() { playTone(220, 90, 0.07, 'triangle', 0.08); }
+function soundZombieDie() { playTone(320, 45, 0.28, 'sawtooth', 0.09); }
+function soundHurt() { playTone(150, 70, 0.18, 'sawtooth', 0.12); }
+function soundWave() { playTone(392, 392, 0.14, 'triangle', 0.1); setTimeout(() => playTone(587, 587, 0.2, 'triangle', 0.1), 130); }
+function soundGameOver() { playTone(330, 55, 0.7, 'triangle', 0.14); }
 
 function resetGame() {
   player = { x:300, y:200, r:18, speed:3.2 };
@@ -60,19 +82,8 @@ function pointerPos(e) {
 }
 
 canvas.addEventListener('pointerdown', e => {
-  if (now < roundBannerUntil && !gameOver) {
-    ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    ctx.fillRect(150, 150, 300, 80);
-    ctx.fillStyle = '#ffee58';
-    ctx.font = 'bold 42px Arial';
-    ctx.textAlign = 'center';
-    ctx.fillText('WAVE ' + round, 300, 190);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '18px Arial';
-    ctx.fillText('New wave incoming +20 health', 300, 218);
-    ctx.textAlign = 'left';
-  }
-
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
   if (gameOver) { resetGame(); return; }
   target = pointerPos(e);
 });
@@ -131,6 +142,7 @@ function update(now) {
       vy: Math.sin(aimAngle) * 7
     });
     lastShot = now;
+    soundShoot();
   }
 
   for (const b of bullets) { b.x += b.vx; b.y += b.vy; }
@@ -149,7 +161,8 @@ function update(now) {
       health -= 10;
       lastDamage = now;
       burst(player.x, player.y, '#ff5252', 8);
-      if (health <= 0) { health = 0; gameOver = true; }
+      soundHurt();
+      if (health <= 0) { health = 0; gameOver = true; soundGameOver(); }
     }
   }
 
@@ -160,16 +173,19 @@ function update(now) {
         z.hp--;
         z.flash = 5;
         burst(z.x, z.y, '#ce93d8', 6);
+        soundHit();
         if (z.hp <= 0 && !z.dead) {
           z.dead = true;
           score++;
           roundKills++;
           burst(z.x, z.y, '#76ff03', 18);
+          soundZombieDie();
           if (roundKills >= 8) {
             round++;
             roundKills = 0;
             roundBannerUntil = now + 2000;
             health = Math.min(100, health + 20);
+            soundWave();
             const waveSize = Math.min(3 + round, 10);
             for (let i = 0; i < waveSize; i++) spawnZombie();
           }
@@ -307,12 +323,25 @@ function draw(now) {
   ctx.strokeRect(12, 12, 365, 58);
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 18px Arial';
-  ctx.fillText('STEP 10  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8', 22, 37);
+  ctx.fillText('STEP 12  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8', 22, 37);
 
   ctx.fillStyle = '#37474f';
   ctx.fillRect(22, 48, 335, 12);
   ctx.fillStyle = health > 30 ? '#00e676' : '#ff1744';
   ctx.fillRect(22, 48, 335 * health / 100, 12);
+
+  if (now < roundBannerUntil && !gameOver) {
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(150, 150, 300, 80);
+    ctx.fillStyle = '#ffee58';
+    ctx.font = 'bold 42px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('WAVE ' + round, 300, 190);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '18px Arial';
+    ctx.fillText('New wave incoming +20 health', 300, 218);
+    ctx.textAlign = 'left';
+  }
 
   if (gameOver) {
     ctx.fillStyle = 'rgba(0,0,0,0.72)';
