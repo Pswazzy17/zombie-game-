@@ -20,6 +20,14 @@ let lastShot = 0, lastSpawn = 0, lastDamage = 0;
 let aimAngle = 0;
 let audioCtx = null;
 
+const WEAPONS = [
+  { name:'PISTOL', fireEvery:450, angles:[0], speed:7, dmg:1, color:'#ffee58', size:4 },
+  { name:'SHOTGUN', fireEvery:750, angles:[-0.28,-0.14,0,0.14,0.28], speed:7, dmg:1, color:'#ffab40', size:4 },
+  { name:'MACHINE GUN', fireEvery:140, angles:[0], speed:8, dmg:1, color:'#69f0ae', size:3 },
+  { name:'RIFLE', fireEvery:650, angles:[0], speed:11, dmg:4, color:'#40c4ff', size:6 }
+];
+function currentWeapon() { return WEAPONS[Math.min(round - 1, WEAPONS.length - 1)]; }
+
 function playTone(freq, endFreq, duration, type, volume) {
   if (!audioCtx) return;
   const osc = audioCtx.createOscillator();
@@ -147,17 +155,18 @@ function update(now) {
   const near = nearestZombie();
   if (near) aimAngle = Math.atan2(near.y - player.y, near.x - player.x);
 
-  const fireEvery = weaponLevel >= 5 ? 260 : weaponLevel >= 2 ? 350 : 500;
-  if (near && now - lastShot > fireEvery) {
-    const angles = weaponLevel >= 4 ? [-0.18, 0, 0.18] : weaponLevel >= 3 ? [-0.09, 0.09] : [0];
-    for (const off of angles) {
-      const a = aimAngle + off;
+  const weapon = currentWeapon();
+  if (near && now - lastShot > weapon.fireEvery) {
+    for (const off of weapon.angles) {
+      const a = aimAngle + off + (weapon.name === 'MACHINE GUN' ? (Math.random() - 0.5) * 0.08 : 0);
       bullets.push({
         x: player.x + Math.cos(a) * 28,
         y: player.y + Math.sin(a) * 28,
-        vx: Math.cos(a) * 7,
-        vy: Math.sin(a) * 7,
-        dmg: weaponLevel >= 5 ? 2 : 1
+        vx: Math.cos(a) * weapon.speed,
+        vy: Math.sin(a) * weapon.speed,
+        dmg: weapon.dmg + (weaponLevel >= 5 ? 1 : 0),
+        color: weapon.color,
+        size: weapon.size
       });
     }
     lastShot = now;
@@ -420,11 +429,12 @@ function draw(now) {
 
   ctx.lineCap = 'round';
   for (const b of bullets) {
-    ctx.strokeStyle = 'rgba(255,235,59,0.35)';
-    ctx.lineWidth = 8;
+    ctx.strokeStyle = b.color || '#ffee58'; ctx.globalAlpha = 0.35;
+    ctx.lineWidth = (b.size || 4) * 2;
     ctx.beginPath(); ctx.moveTo(b.x - b.vx * 2, b.y - b.vy * 2); ctx.lineTo(b.x, b.y); ctx.stroke();
-    ctx.strokeStyle = '#ffee58';
-    ctx.lineWidth = 4;
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = b.color || '#ffee58';
+    ctx.lineWidth = b.size || 4;
     ctx.beginPath(); ctx.moveTo(b.x - b.vx, b.y - b.vy); ctx.lineTo(b.x, b.y); ctx.stroke();
   }
 
@@ -438,12 +448,12 @@ function draw(now) {
   ctx.globalAlpha = 1;
 
   ctx.fillStyle = 'rgba(0,0,0,0.55)';
-  ctx.fillRect(12, 12, 455, 58);
+  ctx.fillRect(12, 12, 500, 58);
   ctx.strokeStyle = 'rgba(255,255,255,0.25)';
-  ctx.strokeRect(12, 12, 455, 58);
+  ctx.strokeRect(12, 12, 500, 58);
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 18px Arial';
-  ctx.fillText('STEP 18  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8  Gun Lv ' + weaponLevel, 22, 37);
+  ctx.fillText('STEP 19  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8  ' + currentWeapon().name, 22, 37);
 
   ctx.fillStyle = '#37474f';
   ctx.fillRect(22, 48, 335, 12);
@@ -459,7 +469,7 @@ function draw(now) {
     ctx.fillText('WAVE ' + round, 300, 190);
     ctx.fillStyle = '#ffffff';
     ctx.font = '18px Arial';
-    ctx.fillText('Get ready... +20 health', 300, 218);
+    ctx.fillText(round <= 4 ? 'NEW WEAPON: ' + currentWeapon().name + '  +20 health' : 'Get ready... +20 health', 300, 218);
     ctx.textAlign = 'left';
   }
 
