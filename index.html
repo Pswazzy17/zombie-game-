@@ -14,7 +14,7 @@
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 
-let player, zombies, bullets, particles, score, health, gameOver, round, roundKills, roundBannerUntil, waveBreakUntil, pendingWaveSize;
+let player, zombies, bullets, particles, score, health, gameOver, round, roundKills, roundBannerUntil, waveBreakUntil, pendingWaveSize, drops, weaponLevel, weaponBannerUntil;
 let target = null;
 let lastShot = 0, lastSpawn = 0, lastDamage = 0;
 let aimAngle = 0;
@@ -40,6 +40,7 @@ function soundZombieDie() { playTone(320, 45, 0.28, 'sawtooth', 0.09); }
 function soundHurt() { playTone(150, 70, 0.18, 'sawtooth', 0.12); }
 function soundWave() { playTone(392, 392, 0.14, 'triangle', 0.1); setTimeout(() => playTone(587, 587, 0.2, 'triangle', 0.1), 130); }
 function soundGameOver() { playTone(330, 55, 0.7, 'triangle', 0.14); }
+function soundPickup() { playTone(523, 523, 0.12, 'triangle', 0.12); setTimeout(() => playTone(784, 784, 0.18, 'triangle', 0.12), 110); }
 
 function resetGame() {
   player = { x:300, y:200, r:18, speed:3.2 };
@@ -52,6 +53,9 @@ function resetGame() {
   roundBannerUntil = 0;
   waveBreakUntil = 0;
   pendingWaveSize = 0;
+  drops = [];
+  weaponLevel = 1;
+  weaponBannerUntil = 0;
   health = 100;
   gameOver = false;
   target = null;
@@ -143,13 +147,19 @@ function update(now) {
   const near = nearestZombie();
   if (near) aimAngle = Math.atan2(near.y - player.y, near.x - player.x);
 
-  if (near && now - lastShot > 500) {
-    bullets.push({
-      x: player.x + Math.cos(aimAngle) * 28,
-      y: player.y + Math.sin(aimAngle) * 28,
-      vx: Math.cos(aimAngle) * 7,
-      vy: Math.sin(aimAngle) * 7
-    });
+  const fireEvery = weaponLevel >= 5 ? 260 : weaponLevel >= 2 ? 350 : 500;
+  if (near && now - lastShot > fireEvery) {
+    const angles = weaponLevel >= 4 ? [-0.18, 0, 0.18] : weaponLevel >= 3 ? [-0.09, 0.09] : [0];
+    for (const off of angles) {
+      const a = aimAngle + off;
+      bullets.push({
+        x: player.x + Math.cos(a) * 28,
+        y: player.y + Math.sin(a) * 28,
+        vx: Math.cos(a) * 7,
+        vy: Math.sin(a) * 7,
+        dmg: weaponLevel >= 5 ? 2 : 1
+      });
+    }
     lastShot = now;
     soundShoot();
   }
@@ -179,7 +189,7 @@ function update(now) {
     for (const z of zombies) {
       if (Math.hypot(b.x - z.x, b.y - z.y) < z.r + 4) {
         b.dead = true;
-        z.hp--;
+        z.hp -= (b.dmg || 1);
         z.flash = 5;
         burst(z.x, z.y, '#ce93d8', 6);
         soundHit();
@@ -189,6 +199,9 @@ function update(now) {
           roundKills++;
           burst(z.x, z.y, '#76ff03', 18);
           soundZombieDie();
+          if (weaponLevel < 5 && Math.random() < 0.25) {
+            drops.push({ x: z.x, y: z.y, until: now + 10000 });
+          }
           if (roundKills >= 8) {
             round++;
             roundKills = 0;
@@ -206,6 +219,17 @@ function update(now) {
   }
   bullets = bullets.filter(b => !b.dead);
   zombies = zombies.filter(z => !z.dead);
+
+  for (const d of drops) {
+    if (Math.hypot(d.x - player.x, d.y - player.y) < player.r + 16) {
+      d.taken = true;
+      weaponLevel = Math.min(5, weaponLevel + 1);
+      weaponBannerUntil = now + 1800;
+      burst(player.x, player.y, '#ffb300', 16);
+      soundPickup();
+    }
+  }
+  drops = drops.filter(d => !d.taken && now < d.until);
 
   for (const p of particles) {
     p.x += p.vx; p.y += p.vy; p.vx *= 0.92; p.vy *= 0.92; p.life--;
@@ -306,6 +330,24 @@ function drawPlayer() {
 function draw(now) {
   drawBackground();
 
+  for (const d of drops) {
+    ctx.save();
+    ctx.translate(d.x, d.y);
+    ctx.shadowColor = '#ffb300';
+    ctx.shadowBlur = 16;
+    ctx.fillStyle = '#ff8f00';
+    ctx.beginPath(); ctx.arc(0, 0, 15, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#263238';
+    ctx.fillRect(-10, -3, 20, 6);
+    ctx.fillRect(4, 2, 5, 8);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 11px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('GUN', 0, -20);
+    ctx.restore();
+  }
+
   for (const z of zombies) drawZombie(z);
 
   ctx.lineCap = 'round';
@@ -328,12 +370,12 @@ function draw(now) {
   ctx.globalAlpha = 1;
 
   ctx.fillStyle = 'rgba(0,0,0,0.55)';
-  ctx.fillRect(12, 12, 365, 58);
+  ctx.fillRect(12, 12, 455, 58);
   ctx.strokeStyle = 'rgba(255,255,255,0.25)';
-  ctx.strokeRect(12, 12, 365, 58);
+  ctx.strokeRect(12, 12, 455, 58);
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 18px Arial';
-  ctx.fillText('STEP 14  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8', 22, 37);
+  ctx.fillText('STEP 15  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8  Gun Lv ' + weaponLevel, 22, 37);
 
   ctx.fillStyle = '#37474f';
   ctx.fillRect(22, 48, 335, 12);
@@ -350,6 +392,14 @@ function draw(now) {
     ctx.fillStyle = '#ffffff';
     ctx.font = '18px Arial';
     ctx.fillText('Get ready... +20 health', 300, 218);
+    ctx.textAlign = 'left';
+  }
+
+  if (now < weaponBannerUntil && !gameOver) {
+    ctx.fillStyle = '#ffb300';
+    ctx.font = 'bold 30px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('WEAPON UPGRADED! Lv ' + weaponLevel, 300, 120);
     ctx.textAlign = 'left';
   }
 
