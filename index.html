@@ -53,7 +53,7 @@ function soundBoss() { playTone(98, 49, 0.8, 'sawtooth', 0.16); setTimeout(() =>
 function soundPickup() { playTone(523, 523, 0.12, 'triangle', 0.12); setTimeout(() => playTone(784, 784, 0.18, 'triangle', 0.12), 110); }
 
 function resetGame() {
-  player = { x:0, y:0, r:18, speed:3.2 };
+  player = { x:0, y:0, r:18, speed:2.4 };
   camX = -300; camY = -200;
   zombies = [];
   bullets = [];
@@ -344,12 +344,6 @@ function drawBackground() {
   const rx0 = Math.floor(camX / 320) * 320, ry0 = Math.floor(camY / 320) * 320;
   for (let x = rx0 - 320; x < camX + 700; x += 320) ctx.fillRect(x - 45, camY, 90, 400);
   for (let y = ry0 - 320; y < camY + 500; y += 320) ctx.fillRect(camX, y - 45, 600, 90);
-  ctx.strokeStyle = 'rgba(255,235,59,0.5)';
-  ctx.lineWidth = 3;
-  ctx.setLineDash([18, 16]);
-  for (let x = rx0 - 320; x < camX + 700; x += 320) { ctx.beginPath(); ctx.moveTo(x, camY); ctx.lineTo(x, camY + 400); ctx.stroke(); }
-  for (let y = ry0 - 320; y < camY + 500; y += 320) { ctx.beginPath(); ctx.moveTo(camX, y); ctx.lineTo(camX + 600, y); ctx.stroke(); }
-  ctx.setLineDash([]);
   // buildings: houses + store, with windows and doors
   for (const b of nearbyBuildings(camX + 300, camY + 200, 560)) {
     ctx.fillStyle = 'rgba(0,0,0,0.4)';
@@ -591,7 +585,7 @@ function draw(now) {
   ctx.strokeRect(12, 12, 500, 58);
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 18px Arial';
-  ctx.fillText('STEP 22  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8  ' + currentWeapon().name, 22, 37);
+  ctx.fillText('STEP 23  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8  ' + currentWeapon().name, 22, 37);
 
   ctx.fillStyle = '#37474f';
   ctx.fillRect(22, 48, 335, 12);
