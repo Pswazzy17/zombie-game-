@@ -53,7 +53,7 @@ function soundBoss() { playTone(98, 49, 0.8, 'sawtooth', 0.16); setTimeout(() =>
 function soundPickup() { playTone(523, 523, 0.12, 'triangle', 0.12); setTimeout(() => playTone(784, 784, 0.18, 'triangle', 0.12), 110); }
 
 function resetGame() {
-  player = { x:0, y:0, r:18, speed:2.4 };
+  player = { x:0, y:0, r:18, speed:3 };
   camX = -300; camY = -200;
   zombies = [];
   bullets = [];
@@ -585,7 +585,7 @@ function draw(now) {
   ctx.strokeRect(12, 12, 500, 58);
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 18px Arial';
-  ctx.fillText('STEP 23  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8  ' + currentWeapon().name, 22, 37);
+  ctx.fillText('STEP 24  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8  ' + currentWeapon().name, 22, 37);
 
   ctx.fillStyle = '#37474f';
   ctx.fillRect(22, 48, 335, 12);
