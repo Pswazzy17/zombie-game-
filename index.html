@@ -186,6 +186,8 @@ function update(now) {
             roundBannerUntil = now + 2000;
             health = Math.min(100, health + 20);
             soundWave();
+            zombies = [];
+            bullets = [];
             const waveSize = Math.min(3 + round, 10);
             for (let i = 0; i < waveSize; i++) spawnZombie();
           }
@@ -323,7 +325,7 @@ function draw(now) {
   ctx.strokeRect(12, 12, 365, 58);
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 18px Arial';
-  ctx.fillText('STEP 12  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8', 22, 37);
+  ctx.fillText('STEP 13  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8', 22, 37);
 
   ctx.fillStyle = '#37474f';
   ctx.fillRect(22, 48, 335, 12);
