@@ -16,6 +16,7 @@ const ctx = canvas.getContext('2d');
 
 let player, zombies, bullets, particles, score, health, gameOver, round, roundKills, roundBannerUntil, waveBreakUntil, pendingWaveSize, drops, weaponLevel, weaponBannerUntil, powerText, speedUntil, rapidUntil, shieldUntil;
 let target = null;
+let camX = -300, camY = -200;
 let lastShot = 0, lastSpawn = 0, lastDamage = 0;
 let aimAngle = 0;
 let audioCtx = null;
@@ -51,7 +52,8 @@ function soundGameOver() { playTone(330, 55, 0.7, 'triangle', 0.14); }
 function soundPickup() { playTone(523, 523, 0.12, 'triangle', 0.12); setTimeout(() => playTone(784, 784, 0.18, 'triangle', 0.12), 110); }
 
 function resetGame() {
-  player = { x:300, y:200, r:18, speed:3.2 };
+  player = { x:0, y:0, r:18, speed:3.2 };
+  camX = -300; camY = -200;
   zombies = [];
   bullets = [];
   particles = [];
@@ -78,12 +80,57 @@ function resetGame() {
 }
 resetGame();
 
+function unlockedHalf() { return 550 + Math.floor((round - 1) / 2) * 450; }
+function buildingAt(bx, by) {
+  const h = Math.abs((bx * 73856093) ^ (by * 19349663)) % 100;
+  if (h < 18) return null;
+  return { x: bx * 320 + 55, y: by * 320 + 55, w: 180, h: 140, store: h > 82, hue: h };
+}
+function nearbyBuildings(x, y, range) {
+  const list = [];
+  const x0 = Math.floor((x - range) / 320), x1 = Math.floor((x + range) / 320);
+  const y0 = Math.floor((y - range) / 320), y1 = Math.floor((y + range) / 320);
+  for (let bx = x0; bx <= x1; bx++) for (let by = y0; by <= y1; by++) {
+    const b = buildingAt(bx, by);
+    if (b) list.push(b);
+  }
+  return list;
+}
+function collideBuildings(o) {
+  for (const b of nearbyBuildings(o.x, o.y, 260)) {
+    const cx = Math.max(b.x, Math.min(o.x, b.x + b.w));
+    const cy = Math.max(b.y, Math.min(o.y, b.y + b.h));
+    const dx = o.x - cx, dy = o.y - cy;
+    const d = Math.hypot(dx, dy);
+    if (d < o.r) {
+      if (d === 0) { o.y = b.y + b.h + o.r; }
+      else { o.x = cx + dx / d * o.r; o.y = cy + dy / d * o.r; }
+    }
+  }
+}
 function spawnZombie() {
-  const side = Math.random() < 0.5 ? -30 : 630;
+  let sx, sy;
+  const spots = nearbyBuildings(player.x, player.y, 750).filter(b => {
+    const d = Math.hypot(b.x + b.w/2 - player.x, b.y + b.h/2 - player.y);
+    return d > 330 && d < 760;
+  });
+  if (spots.length && Math.random() < 0.8) {
+    const b = spots[Math.floor(Math.random() * spots.length)];
+    const side = Math.floor(Math.random() * 4);
+    if (side === 0) { sx = b.x + b.w/2; sy = b.y + b.h + 24; }
+    else if (side === 1) { sx = b.x + b.w/2; sy = b.y - 24; }
+    else if (side === 2) { sx = b.x - 24; sy = b.y + b.h/2; }
+    else { sx = b.x + b.w + 24; sy = b.y + b.h/2; }
+  } else {
+    const a = Math.random() * Math.PI * 2;
+    sx = player.x + Math.cos(a) * 460;
+    sy = player.y + Math.sin(a) * 460;
+  }
+  const half = unlockedHalf() + 120;
+  sx = Math.max(-half, Math.min(half, sx));
+  sy = Math.max(-half, Math.min(half, sy));
   zombies.push({
-    x: side,
-    y: 40 + Math.random() * 320,
-    r: 20,
+    x: sx, y: sy, r: 20,
     hp: 3 + Math.floor((round - 1) / 2),
     speed: 0.55 + Math.random() * 0.35 + (round - 1) * 0.06,
     wobble: Math.random() * Math.PI * 2,
@@ -132,16 +179,20 @@ function update(now) {
   if (gameOver) return;
 
   if (target) {
-    const dx = target.x - player.x;
-    const dy = target.y - player.y;
+    const dx = (target.x + camX) - player.x;
+    const dy = (target.y + camY) - player.y;
     const d = Math.hypot(dx, dy);
     if (d > 4) {
       player.x += dx / d * player.speed * (now < speedUntil ? 1.6 : 1);
       player.y += dy / d * player.speed * (now < speedUntil ? 1.6 : 1);
     }
   }
-  player.x = Math.max(player.r, Math.min(600 - player.r, player.x));
-  player.y = Math.max(player.r, Math.min(400 - player.r, player.y));
+  collideBuildings(player);
+  const half = unlockedHalf();
+  player.x = Math.max(-half, Math.min(half, player.x));
+  player.y = Math.max(-half, Math.min(half, player.y));
+  camX = player.x - 300;
+  camY = player.y - 200;
 
   if (pendingWaveSize > 0 && now >= waveBreakUntil) {
     for (let i = 0; i < pendingWaveSize; i++) spawnZombie();
@@ -178,7 +229,7 @@ function update(now) {
   }
 
   for (const b of bullets) { b.x += b.vx; b.y += b.vy; }
-  bullets = bullets.filter(b => b.x > -20 && b.x < 620 && b.y > -20 && b.y < 420);
+  bullets = bullets.filter(b => Math.hypot(b.x - player.x, b.y - player.y) < 700);
 
   for (const z of zombies) {
     const dx = player.x - z.x;
@@ -186,6 +237,7 @@ function update(now) {
     const d = Math.hypot(dx, dy) || 1;
     z.x += dx / d * z.speed;
     z.y += dy / d * z.speed;
+    collideBuildings(z);
     z.wobble += 0.08;
     if (z.flash > 0) z.flash--;
 
@@ -265,41 +317,56 @@ function update(now) {
 }
 
 function drawBackground() {
-  const grad = ctx.createRadialGradient(300, 200, 50, 300, 200, 430);
-  grad.addColorStop(0, '#263238');
-  grad.addColorStop(1, '#0d151b');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 600, 400);
-
-  ctx.strokeStyle = 'rgba(255,255,255,0.06)';
-  ctx.lineWidth = 1;
-  for (let x = 0; x <= 600; x += 40) {
-    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 400); ctx.stroke();
+  ctx.fillStyle = '#1b2a1e';
+  ctx.fillRect(camX, camY, 600, 400);
+  ctx.fillStyle = '#263238';
+  const rx0 = Math.floor(camX / 320) * 320, ry0 = Math.floor(camY / 320) * 320;
+  for (let x = rx0 - 320; x < camX + 700; x += 320) ctx.fillRect(x - 45, camY, 90, 400);
+  for (let y = ry0 - 320; y < camY + 500; y += 320) ctx.fillRect(camX, y - 45, 600, 90);
+  ctx.strokeStyle = 'rgba(255,235,59,0.5)';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([18, 16]);
+  for (let x = rx0 - 320; x < camX + 700; x += 320) { ctx.beginPath(); ctx.moveTo(x, camY); ctx.lineTo(x, camY + 400); ctx.stroke(); }
+  for (let y = ry0 - 320; y < camY + 500; y += 320) { ctx.beginPath(); ctx.moveTo(camX, y); ctx.lineTo(camX + 600, y); ctx.stroke(); }
+  ctx.setLineDash([]);
+  for (const b of nearbyBuildings(camX + 300, camY + 200, 560)) {
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.fillRect(b.x + 6, b.y + 8, b.w, b.h);
+    ctx.fillStyle = b.store ? '#37474f' : ['#5d4037','#6d4c41','#546e7a','#795548'][b.hue % 4];
+    ctx.fillRect(b.x, b.y, b.w, b.h);
+    ctx.fillStyle = b.store ? '#00838f' : '#8d2f2f';
+    ctx.fillRect(b.x + 10, b.y + 10, b.w - 20, b.h - 20);
+    ctx.fillStyle = '#ffe082';
+    for (const wx of [28, 78, 128]) { ctx.fillRect(b.x + wx, b.y + 24, 24, 18); ctx.fillRect(b.x + wx, b.y + b.h - 42, 24, 18); }
+    ctx.fillStyle = '#3e2723';
+    ctx.fillRect(b.x + b.w/2 - 14, b.y + b.h - 34, 28, 34);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 17px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText(b.store ? 'STORE' : 'HOUSE', b.x + b.w/2, b.y + b.h/2 + 6);
+    ctx.textAlign = 'left';
   }
-  for (let y = 0; y <= 400; y += 40) {
-    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(600, y); ctx.stroke();
-  }
-
-  ctx.fillStyle = 'rgba(0,0,0,0.22)';
-  for (const spot of [[70,70,34],[520,80,42],[105,330,46],[500,325,36],[300,60,28]]) {
-    ctx.beginPath(); ctx.arc(spot[0], spot[1], spot[2], 0, Math.PI * 2); ctx.fill();
-  }
+  const half = unlockedHalf();
+  ctx.strokeStyle = '#ffea00';
+  ctx.lineWidth = 4;
+  ctx.setLineDash([16, 10]);
+  ctx.strokeRect(-half, -half, half * 2, half * 2);
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(255,234,0,0.9)';
+  ctx.font = 'bold 15px Arial';
+  ctx.fillText('NEW AREA OPENS EVERY 2 WAVES', -half + 12, -half + 24);
 }
 
 function drawZombie(z) {
   const bob = Math.sin(z.wobble) * 2;
   const angle = Math.atan2(player.y - z.y, player.x - z.x);
-
   ctx.save();
   ctx.translate(z.x, z.y + bob);
   ctx.rotate(angle);
-
   ctx.fillStyle = 'rgba(118,255,3,0.14)';
   ctx.beginPath(); ctx.arc(0, 0, 27, 0, Math.PI * 2); ctx.fill();
-
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
   ctx.beginPath(); ctx.ellipse(0, 18, 20, 7, 0, 0, Math.PI * 2); ctx.fill();
-
   const zstep = Math.sin(z.wobble * 1.6) * 7;
   ctx.strokeStyle = z.flash ? '#ffffff' : '#263238';
   ctx.lineWidth = 9;
@@ -309,33 +376,27 @@ function drawZombie(z) {
   ctx.fillStyle = z.flash ? '#ffffff' : '#7b1fa2';
   ctx.beginPath(); ctx.arc(-21 - zstep, -12, 5.5, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.arc(-21 + zstep, 12, 5.5, 0, Math.PI * 2); ctx.fill();
-
   ctx.strokeStyle = z.flash ? '#ffffff' : '#7b1fa2';
   ctx.lineWidth = 8;
-  ctx.lineCap = 'round';
   ctx.beginPath(); ctx.moveTo(8, -11); ctx.lineTo(27, -16); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(8, 11); ctx.lineTo(27, 16); ctx.stroke();
   ctx.fillStyle = z.flash ? '#ffffff' : '#9c27b0';
   ctx.beginPath(); ctx.arc(29, -16, 5, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.arc(29, 16, 5, 0, Math.PI * 2); ctx.fill();
-
   ctx.fillStyle = z.flash ? '#ffffff' : '#4a148c';
   ctx.beginPath(); ctx.arc(0, 0, 20, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = z.flash ? '#ffffff' : '#9c27b0';
   ctx.beginPath(); ctx.arc(5, 0, 14, 0, Math.PI * 2); ctx.fill();
-
   ctx.shadowColor = '#76ff03';
   ctx.shadowBlur = 10;
   ctx.fillStyle = '#76ff03';
   ctx.beginPath(); ctx.arc(12, -5, 3, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.arc(12, 5, 3, 0, Math.PI * 2); ctx.fill();
   ctx.shadowBlur = 0;
-
   ctx.strokeStyle = '#76ff03';
   ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(-8, -10); ctx.lineTo(-2, -3); ctx.lineTo(-7, 3); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(-12, 8); ctx.lineTo(-5, 10); ctx.lineTo(-1, 15); ctx.stroke();
-
   ctx.strokeStyle = '#21002e';
   ctx.lineWidth = 3;
   ctx.beginPath(); ctx.moveTo(15, -4); ctx.lineTo(15, 4); ctx.stroke();
@@ -346,15 +407,11 @@ function drawPlayer(now) {
   const moving = !!target;
   const step = moving ? Math.sin(now / 90) * 6 : 0;
   const bob = moving ? Math.abs(Math.sin(now / 90)) * 2 : 0;
-
   ctx.save();
   ctx.translate(player.x, player.y - bob);
-
   ctx.fillStyle = 'rgba(0,0,0,0.4)';
   ctx.beginPath(); ctx.ellipse(0, 22 + bob, 20, 7, 0, 0, Math.PI * 2); ctx.fill();
-
   ctx.rotate(aimAngle);
-
   ctx.strokeStyle = '#37474f';
   ctx.lineWidth = 8;
   ctx.lineCap = 'round';
@@ -363,12 +420,10 @@ function drawPlayer(now) {
   ctx.fillStyle = '#212121';
   ctx.beginPath(); ctx.arc(-16 - step, -10, 5, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.arc(-16 + step, 10, 5, 0, Math.PI * 2); ctx.fill();
-
   ctx.fillStyle = '#4e342e';
   ctx.beginPath(); ctx.arc(-13, 0, 11, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#6d4c41';
   ctx.beginPath(); ctx.arc(-15, 0, 7, 0, Math.PI * 2); ctx.fill();
-
   ctx.fillStyle = '#33691e';
   ctx.beginPath(); ctx.arc(0, 0, 18, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#558b2f';
@@ -379,7 +434,6 @@ function drawPlayer(now) {
   ctx.fillRect(0, -9, 4, 5);
   ctx.fillRect(0, -2, 4, 5);
   ctx.fillRect(0, 5, 4, 5);
-
   ctx.strokeStyle = '#33691e';
   ctx.lineWidth = 7;
   ctx.beginPath(); ctx.moveTo(6, -12); ctx.lineTo(20, -5); ctx.stroke();
@@ -387,14 +441,12 @@ function drawPlayer(now) {
   ctx.fillStyle = '#ffcc80';
   ctx.beginPath(); ctx.arc(20, -5, 4.5, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.arc(26, 4, 4.5, 0, Math.PI * 2); ctx.fill();
-
   ctx.fillStyle = '#263238';
   ctx.fillRect(12, -4, 30, 8);
   ctx.fillStyle = '#90a4ae';
   ctx.fillRect(38, -3, 8, 6);
   ctx.fillStyle = '#37474f';
   ctx.fillRect(24, 3, 6, 9);
-
   if (now - lastShot < 70) {
     ctx.fillStyle = '#ffee58';
     ctx.shadowColor = '#ffb300';
@@ -404,7 +456,6 @@ function drawPlayer(now) {
     ctx.closePath(); ctx.fill();
     ctx.shadowBlur = 0;
   }
-
   ctx.fillStyle = '#ffcc80';
   ctx.beginPath(); ctx.arc(7, 0, 10, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#4e342e';
@@ -414,17 +465,16 @@ function drawPlayer(now) {
   ctx.beginPath(); ctx.arc(12, 3.5, 1.8, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#e0a96d';
   ctx.beginPath(); ctx.arc(15, 0, 2.2, 0, Math.PI * 2); ctx.fill();
-
   ctx.fillStyle = '#2e7d32';
   ctx.beginPath(); ctx.arc(5, 0, 10.5, Math.PI * 0.6, Math.PI * 1.4); ctx.fill();
   ctx.fillRect(10, -8, 8, 16);
-
   ctx.restore();
 }
 
 function draw(now) {
+  ctx.save();
+  ctx.translate(-camX, -camY);
   drawBackground();
-
   for (const d of drops) {
     ctx.save();
     ctx.translate(d.x, d.y);
@@ -443,9 +493,7 @@ function draw(now) {
     ctx.fillText(dropStyle[1], 0, -20);
     ctx.restore();
   }
-
   for (const z of zombies) drawZombie(z);
-
   ctx.lineCap = 'round';
   for (const b of bullets) {
     ctx.strokeStyle = b.color || '#ffee58'; ctx.globalAlpha = 0.35;
@@ -456,20 +504,19 @@ function draw(now) {
     ctx.lineWidth = b.size || 4;
     ctx.beginPath(); ctx.moveTo(b.x - b.vx, b.y - b.vy); ctx.lineTo(b.x, b.y); ctx.stroke();
   }
-
   drawPlayer(now);
   if (now < shieldUntil) {
     ctx.strokeStyle = 'rgba(179,136,255,0.9)';
     ctx.lineWidth = 3;
     ctx.beginPath(); ctx.arc(player.x, player.y, 34 + Math.sin(now / 120) * 3, 0, Math.PI * 2); ctx.stroke();
   }
-
   for (const p of particles) {
     ctx.globalAlpha = Math.max(0, p.life / 22);
     ctx.fillStyle = p.color;
     ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, Math.PI * 2); ctx.fill();
   }
   ctx.globalAlpha = 1;
+  ctx.restore();
 
   ctx.fillStyle = 'rgba(0,0,0,0.55)';
   ctx.fillRect(12, 12, 500, 58);
@@ -477,8 +524,7 @@ function draw(now) {
   ctx.strokeRect(12, 12, 500, 58);
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 18px Arial';
-  ctx.fillText('STEP 20  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8  ' + currentWeapon().name, 22, 37);
-
+  ctx.fillText('STEP 21  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8  ' + currentWeapon().name, 22, 37);
   ctx.fillStyle = '#37474f';
   ctx.fillRect(22, 48, 335, 12);
   ctx.fillStyle = health > 30 ? '#00e676' : '#ff1744';
@@ -493,10 +539,9 @@ function draw(now) {
     ctx.fillText('WAVE ' + round, 300, 190);
     ctx.fillStyle = '#ffffff';
     ctx.font = '18px Arial';
-    ctx.fillText(round <= 4 ? 'NEW WEAPON: ' + currentWeapon().name + '  +20 health' : 'Get ready... +20 health', 300, 218);
+    ctx.fillText(round % 2 === 1 && round > 1 ? 'NEW AREA OPEN!  +20 health' : (round <= 4 ? 'NEW WEAPON: ' + currentWeapon().name + '  +20 health' : 'Get ready... +20 health'), 300, 218);
     ctx.textAlign = 'left';
   }
-
   if (now < weaponBannerUntil && !gameOver) {
     ctx.fillStyle = '#ffb300';
     ctx.font = 'bold 30px Arial';
@@ -504,7 +549,6 @@ function draw(now) {
     ctx.fillText(powerText, 300, 120);
     ctx.textAlign = 'left';
   }
-
   if (gameOver) {
     ctx.fillStyle = 'rgba(0,0,0,0.72)';
     ctx.fillRect(0, 0, 600, 400);
