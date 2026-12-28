@@ -49,6 +49,7 @@ function soundZombieDie() { playTone(320, 45, 0.28, 'sawtooth', 0.09); }
 function soundHurt() { playTone(150, 70, 0.18, 'sawtooth', 0.12); }
 function soundWave() { playTone(392, 392, 0.14, 'triangle', 0.1); setTimeout(() => playTone(587, 587, 0.2, 'triangle', 0.1), 130); }
 function soundGameOver() { playTone(330, 55, 0.7, 'triangle', 0.14); }
+function soundBoss() { playTone(98, 49, 0.8, 'sawtooth', 0.16); setTimeout(() => playTone(73, 36, 0.9, 'sawtooth', 0.16), 250); }
 function soundPickup() { playTone(523, 523, 0.12, 'triangle', 0.12); setTimeout(() => playTone(784, 784, 0.18, 'triangle', 0.12), 110); }
 
 function resetGame() {
@@ -116,6 +117,7 @@ function spawnZombie() {
   });
   if (spots.length && Math.random() < 0.8) {
     const b = spots[Math.floor(Math.random() * spots.length)];
+    // come out of a door or window
     const side = Math.floor(Math.random() * 4);
     if (side === 0) { sx = b.x + b.w/2; sy = b.y + b.h + 24; }
     else if (side === 1) { sx = b.x + b.w/2; sy = b.y - 24; }
@@ -136,6 +138,18 @@ function spawnZombie() {
     wobble: Math.random() * Math.PI * 2,
     flash: 0
   });
+}
+
+function spawnBoss() {
+  const a = Math.random() * Math.PI * 2;
+  const hp = 50 + round * 10;
+  zombies.push({
+    x: player.x + Math.cos(a) * 480, y: player.y + Math.sin(a) * 480, r: 44,
+    hp: hp, maxHp: hp, boss: true,
+    speed: 0.42 + round * 0.02,
+    wobble: Math.random() * Math.PI * 2, flash: 0
+  });
+  soundBoss();
 }
 
 function pointerPos(e) {
@@ -195,7 +209,7 @@ function update(now) {
   camY = player.y - 200;
 
   if (pendingWaveSize > 0 && now >= waveBreakUntil) {
-    for (let i = 0; i < pendingWaveSize; i++) spawnZombie();
+    if (round % 5 === 0) { spawnBoss(); for (let i = 0; i < 3; i++) spawnZombie(); } else { for (let i = 0; i < pendingWaveSize; i++) spawnZombie(); }
     pendingWaveSize = 0;
     lastSpawn = now;
     soundWave();
@@ -242,7 +256,7 @@ function update(now) {
     if (z.flash > 0) z.flash--;
 
     if (d < player.r + z.r && now - lastDamage > 500 && now >= shieldUntil) {
-      health -= 10;
+      health -= z.boss ? 25 : 10;
       lastDamage = now;
       burst(player.x, player.y, '#ff5252', 8);
       soundHurt();
@@ -260,8 +274,14 @@ function update(now) {
         soundHit();
         if (z.hp <= 0 && !z.dead) {
           z.dead = true;
-          score++;
-          roundKills++;
+          score += z.boss ? 10 : 1;
+          if (!z.boss) roundKills++;
+          if (z.boss) {
+            burst(z.x, z.y, '#ffea00', 60);
+            powerText = 'BOSS DOWN! +10';
+            weaponBannerUntil = now + 2500;
+            ['health','rapid','shield'].forEach((t,i)=>{ const a=i*Math.PI*2/3; drops.push({ x: z.x + Math.cos(a)*75, y: z.y + Math.sin(a)*75, until: now + 12000, type: t }); });
+          }
           burst(z.x, z.y, '#76ff03', 18);
           soundZombieDie();
           if (Math.random() < 0.3) {
@@ -319,6 +339,7 @@ function update(now) {
 function drawBackground() {
   ctx.fillStyle = '#1b2a1e';
   ctx.fillRect(camX, camY, 600, 400);
+  // streets
   ctx.fillStyle = '#263238';
   const rx0 = Math.floor(camX / 320) * 320, ry0 = Math.floor(camY / 320) * 320;
   for (let x = rx0 - 320; x < camX + 700; x += 320) ctx.fillRect(x - 45, camY, 90, 400);
@@ -329,6 +350,7 @@ function drawBackground() {
   for (let x = rx0 - 320; x < camX + 700; x += 320) { ctx.beginPath(); ctx.moveTo(x, camY); ctx.lineTo(x, camY + 400); ctx.stroke(); }
   for (let y = ry0 - 320; y < camY + 500; y += 320) { ctx.beginPath(); ctx.moveTo(camX, y); ctx.lineTo(camX + 600, y); ctx.stroke(); }
   ctx.setLineDash([]);
+  // buildings: houses + store, with windows and doors
   for (const b of nearbyBuildings(camX + 300, camY + 200, 560)) {
     ctx.fillStyle = 'rgba(0,0,0,0.4)';
     ctx.fillRect(b.x + 6, b.y + 8, b.w, b.h);
@@ -346,6 +368,7 @@ function drawBackground() {
     ctx.fillText(b.store ? 'STORE' : 'HOUSE', b.x + b.w/2, b.y + b.h/2 + 6);
     ctx.textAlign = 'left';
   }
+  // unlocked area fence
   const half = unlockedHalf();
   ctx.strokeStyle = '#ffea00';
   ctx.lineWidth = 4;
@@ -360,13 +383,19 @@ function drawBackground() {
 function drawZombie(z) {
   const bob = Math.sin(z.wobble) * 2;
   const angle = Math.atan2(player.y - z.y, player.x - z.x);
+
   ctx.save();
   ctx.translate(z.x, z.y + bob);
   ctx.rotate(angle);
+  if (z.boss) ctx.scale(2.2, 2.2);
+
   ctx.fillStyle = 'rgba(118,255,3,0.14)';
   ctx.beginPath(); ctx.arc(0, 0, 27, 0, Math.PI * 2); ctx.fill();
+
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
   ctx.beginPath(); ctx.ellipse(0, 18, 20, 7, 0, 0, Math.PI * 2); ctx.fill();
+
+  // shambling legs: torn dark pants, bare purple feet
   const zstep = Math.sin(z.wobble * 1.6) * 7;
   ctx.strokeStyle = z.flash ? '#ffffff' : '#263238';
   ctx.lineWidth = 9;
@@ -376,27 +405,39 @@ function drawZombie(z) {
   ctx.fillStyle = z.flash ? '#ffffff' : '#7b1fa2';
   ctx.beginPath(); ctx.arc(-21 - zstep, -12, 5.5, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.arc(-21 + zstep, 12, 5.5, 0, Math.PI * 2); ctx.fill();
+
   ctx.strokeStyle = z.flash ? '#ffffff' : '#7b1fa2';
   ctx.lineWidth = 8;
+  ctx.lineCap = 'round';
   ctx.beginPath(); ctx.moveTo(8, -11); ctx.lineTo(27, -16); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(8, 11); ctx.lineTo(27, 16); ctx.stroke();
   ctx.fillStyle = z.flash ? '#ffffff' : '#9c27b0';
   ctx.beginPath(); ctx.arc(29, -16, 5, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.arc(29, 16, 5, 0, Math.PI * 2); ctx.fill();
+
   ctx.fillStyle = z.flash ? '#ffffff' : '#4a148c';
   ctx.beginPath(); ctx.arc(0, 0, 20, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = z.flash ? '#ffffff' : '#9c27b0';
   ctx.beginPath(); ctx.arc(5, 0, 14, 0, Math.PI * 2); ctx.fill();
+
   ctx.shadowColor = '#76ff03';
   ctx.shadowBlur = 10;
   ctx.fillStyle = '#76ff03';
   ctx.beginPath(); ctx.arc(12, -5, 3, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.arc(12, 5, 3, 0, Math.PI * 2); ctx.fill();
   ctx.shadowBlur = 0;
+
   ctx.strokeStyle = '#76ff03';
   ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(-8, -10); ctx.lineTo(-2, -3); ctx.lineTo(-7, 3); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(-12, 8); ctx.lineTo(-5, 10); ctx.lineTo(-1, 15); ctx.stroke();
+
+  if (z.boss) {
+    ctx.fillStyle = '#ffd600';
+    ctx.beginPath();
+    ctx.moveTo(-8, -22); ctx.lineTo(-4, -32); ctx.lineTo(0, -24); ctx.lineTo(5, -34); ctx.lineTo(9, -22);
+    ctx.closePath(); ctx.fill();
+  }
   ctx.strokeStyle = '#21002e';
   ctx.lineWidth = 3;
   ctx.beginPath(); ctx.moveTo(15, -4); ctx.lineTo(15, 4); ctx.stroke();
@@ -407,11 +448,17 @@ function drawPlayer(now) {
   const moving = !!target;
   const step = moving ? Math.sin(now / 90) * 6 : 0;
   const bob = moving ? Math.abs(Math.sin(now / 90)) * 2 : 0;
+
   ctx.save();
   ctx.translate(player.x, player.y - bob);
+
+  // shadow
   ctx.fillStyle = 'rgba(0,0,0,0.4)';
   ctx.beginPath(); ctx.ellipse(0, 22 + bob, 20, 7, 0, 0, Math.PI * 2); ctx.fill();
+
   ctx.rotate(aimAngle);
+
+  // legs + boots (walk swing)
   ctx.strokeStyle = '#37474f';
   ctx.lineWidth = 8;
   ctx.lineCap = 'round';
@@ -420,10 +467,14 @@ function drawPlayer(now) {
   ctx.fillStyle = '#212121';
   ctx.beginPath(); ctx.arc(-16 - step, -10, 5, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.arc(-16 + step, 10, 5, 0, Math.PI * 2); ctx.fill();
+
+  // backpack
   ctx.fillStyle = '#4e342e';
   ctx.beginPath(); ctx.arc(-13, 0, 11, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#6d4c41';
   ctx.beginPath(); ctx.arc(-15, 0, 7, 0, Math.PI * 2); ctx.fill();
+
+  // torso: soldier uniform + vest
   ctx.fillStyle = '#33691e';
   ctx.beginPath(); ctx.arc(0, 0, 18, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#558b2f';
@@ -434,6 +485,8 @@ function drawPlayer(now) {
   ctx.fillRect(0, -9, 4, 5);
   ctx.fillRect(0, -2, 4, 5);
   ctx.fillRect(0, 5, 4, 5);
+
+  // arms holding the gun
   ctx.strokeStyle = '#33691e';
   ctx.lineWidth = 7;
   ctx.beginPath(); ctx.moveTo(6, -12); ctx.lineTo(20, -5); ctx.stroke();
@@ -441,12 +494,16 @@ function drawPlayer(now) {
   ctx.fillStyle = '#ffcc80';
   ctx.beginPath(); ctx.arc(20, -5, 4.5, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.arc(26, 4, 4.5, 0, Math.PI * 2); ctx.fill();
+
+  // gun
   ctx.fillStyle = '#263238';
   ctx.fillRect(12, -4, 30, 8);
   ctx.fillStyle = '#90a4ae';
   ctx.fillRect(38, -3, 8, 6);
   ctx.fillStyle = '#37474f';
   ctx.fillRect(24, 3, 6, 9);
+
+  // muzzle flash right after a shot
   if (now - lastShot < 70) {
     ctx.fillStyle = '#ffee58';
     ctx.shadowColor = '#ffb300';
@@ -456,6 +513,8 @@ function drawPlayer(now) {
     ctx.closePath(); ctx.fill();
     ctx.shadowBlur = 0;
   }
+
+  // human head: skin, hair, eyes, nose
   ctx.fillStyle = '#ffcc80';
   ctx.beginPath(); ctx.arc(7, 0, 10, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#4e342e';
@@ -465,9 +524,12 @@ function drawPlayer(now) {
   ctx.beginPath(); ctx.arc(12, 3.5, 1.8, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#e0a96d';
   ctx.beginPath(); ctx.arc(15, 0, 2.2, 0, Math.PI * 2); ctx.fill();
+
+  // soldier cap
   ctx.fillStyle = '#2e7d32';
   ctx.beginPath(); ctx.arc(5, 0, 10.5, Math.PI * 0.6, Math.PI * 1.4); ctx.fill();
   ctx.fillRect(10, -8, 8, 16);
+
   ctx.restore();
 }
 
@@ -475,6 +537,7 @@ function draw(now) {
   ctx.save();
   ctx.translate(-camX, -camY);
   drawBackground();
+
   for (const d of drops) {
     ctx.save();
     ctx.translate(d.x, d.y);
@@ -493,7 +556,9 @@ function draw(now) {
     ctx.fillText(dropStyle[1], 0, -20);
     ctx.restore();
   }
+
   for (const z of zombies) drawZombie(z);
+
   ctx.lineCap = 'round';
   for (const b of bullets) {
     ctx.strokeStyle = b.color || '#ffee58'; ctx.globalAlpha = 0.35;
@@ -504,12 +569,14 @@ function draw(now) {
     ctx.lineWidth = b.size || 4;
     ctx.beginPath(); ctx.moveTo(b.x - b.vx, b.y - b.vy); ctx.lineTo(b.x, b.y); ctx.stroke();
   }
+
   drawPlayer(now);
   if (now < shieldUntil) {
     ctx.strokeStyle = 'rgba(179,136,255,0.9)';
     ctx.lineWidth = 3;
     ctx.beginPath(); ctx.arc(player.x, player.y, 34 + Math.sin(now / 120) * 3, 0, Math.PI * 2); ctx.stroke();
   }
+
   for (const p of particles) {
     ctx.globalAlpha = Math.max(0, p.life / 22);
     ctx.fillStyle = p.color;
@@ -524,24 +591,33 @@ function draw(now) {
   ctx.strokeRect(12, 12, 500, 58);
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 18px Arial';
-  ctx.fillText('STEP 21  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8  ' + currentWeapon().name, 22, 37);
+  ctx.fillText('STEP 22  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8  ' + currentWeapon().name, 22, 37);
+
   ctx.fillStyle = '#37474f';
   ctx.fillRect(22, 48, 335, 12);
   ctx.fillStyle = health > 30 ? '#00e676' : '#ff1744';
   ctx.fillRect(22, 48, 335 * health / 100, 12);
 
+  const bossNow = zombies.find(z => z.boss);
+  if (bossNow && !gameOver) {
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(120, 80, 360, 34);
+    ctx.fillStyle = '#ff1744'; ctx.fillRect(130, 98, 340 * Math.max(0, bossNow.hp) / bossNow.maxHp, 10);
+    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 15px Arial'; ctx.textAlign = 'center';
+    ctx.fillText('TOXIC KING', 300, 95); ctx.textAlign = 'left';
+  }
   if (now < roundBannerUntil && !gameOver) {
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
     ctx.fillRect(150, 150, 300, 80);
     ctx.fillStyle = '#ffee58';
     ctx.font = 'bold 42px Arial';
     ctx.textAlign = 'center';
-    ctx.fillText('WAVE ' + round, 300, 190);
+    ctx.fillText(round % 5 === 0 ? 'BOSS WAVE!' : 'WAVE ' + round, 300, 190);
     ctx.fillStyle = '#ffffff';
     ctx.font = '18px Arial';
-    ctx.fillText(round % 2 === 1 && round > 1 ? 'NEW AREA OPEN!  +20 health' : (round <= 4 ? 'NEW WEAPON: ' + currentWeapon().name + '  +20 health' : 'Get ready... +20 health'), 300, 218);
+    ctx.fillText(round % 5 === 0 ? 'The Toxic King is coming!' : (round % 2 === 1 && round > 1 ? 'NEW AREA OPEN!  +20 health' : (round <= 4 ? 'NEW WEAPON: ' + currentWeapon().name + '  +20 health' : 'Get ready... +20 health')), 300, 218);
     ctx.textAlign = 'left';
   }
+
   if (now < weaponBannerUntil && !gameOver) {
     ctx.fillStyle = '#ffb300';
     ctx.font = 'bold 30px Arial';
@@ -549,6 +625,7 @@ function draw(now) {
     ctx.fillText(powerText, 300, 120);
     ctx.textAlign = 'left';
   }
+
   if (gameOver) {
     ctx.fillStyle = 'rgba(0,0,0,0.72)';
     ctx.fillRect(0, 0, 600, 400);
