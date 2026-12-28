@@ -14,7 +14,7 @@
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 
-let player, zombies, bullets, particles, score, health, gameOver, round, roundKills, roundBannerUntil;
+let player, zombies, bullets, particles, score, health, gameOver, round, roundKills, roundBannerUntil, waveBreakUntil, pendingWaveSize;
 let target = null;
 let lastShot = 0, lastSpawn = 0, lastDamage = 0;
 let aimAngle = 0;
@@ -50,6 +50,8 @@ function resetGame() {
   round = 1;
   roundKills = 0;
   roundBannerUntil = 0;
+  waveBreakUntil = 0;
+  pendingWaveSize = 0;
   health = 100;
   gameOver = false;
   target = null;
@@ -125,8 +127,15 @@ function update(now) {
   player.x = Math.max(player.r, Math.min(600 - player.r, player.x));
   player.y = Math.max(player.r, Math.min(400 - player.r, player.y));
 
+  if (pendingWaveSize > 0 && now >= waveBreakUntil) {
+    for (let i = 0; i < pendingWaveSize; i++) spawnZombie();
+    pendingWaveSize = 0;
+    lastSpawn = now;
+    soundWave();
+  }
+
   const spawnEvery = Math.max(700, 2000 - (round - 1) * 200);
-  if (now - lastSpawn > spawnEvery) {
+  if (pendingWaveSize === 0 && now - lastSpawn > spawnEvery) {
     spawnZombie();
     lastSpawn = now;
   }
@@ -183,13 +192,12 @@ function update(now) {
           if (roundKills >= 8) {
             round++;
             roundKills = 0;
-            roundBannerUntil = now + 2000;
+            roundBannerUntil = now + 3000;
+            waveBreakUntil = now + 3000;
             health = Math.min(100, health + 20);
-            soundWave();
             zombies = [];
             bullets = [];
-            const waveSize = Math.min(3 + round, 10);
-            for (let i = 0; i < waveSize; i++) spawnZombie();
+            pendingWaveSize = Math.min(3 + round, 10);
           }
         }
         break;
@@ -325,7 +333,7 @@ function draw(now) {
   ctx.strokeRect(12, 12, 365, 58);
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 18px Arial';
-  ctx.fillText('STEP 13  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8', 22, 37);
+  ctx.fillText('STEP 14  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8', 22, 37);
 
   ctx.fillStyle = '#37474f';
   ctx.fillRect(22, 48, 335, 12);
@@ -341,7 +349,7 @@ function draw(now) {
     ctx.fillText('WAVE ' + round, 300, 190);
     ctx.fillStyle = '#ffffff';
     ctx.font = '18px Arial';
-    ctx.fillText('New wave incoming +20 health', 300, 218);
+    ctx.fillText('Get ready... +20 health', 300, 218);
     ctx.textAlign = 'left';
   }
 
