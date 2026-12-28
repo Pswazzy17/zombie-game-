@@ -280,7 +280,7 @@ function update(now) {
             burst(z.x, z.y, '#ffea00', 60);
             powerText = 'BOSS DOWN! +10';
             weaponBannerUntil = now + 2500;
-            for (const t of ['health','rapid','shield']) drops.push({ x: z.x + (Math.random()-0.5)*90, y: z.y + (Math.random()-0.5)*90, until: now + 12000, type: t });
+            ['health','rapid','shield'].forEach((t,i)=>{ const a=i*Math.PI*2/3; drops.push({ x: z.x + Math.cos(a)*75, y: z.y + Math.sin(a)*75, until: now + 12000, type: t }); });
           }
           burst(z.x, z.y, '#76ff03', 18);
           soundZombieDie();
