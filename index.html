@@ -73,7 +73,7 @@ function spawnZombie() {
     y: 40 + Math.random() * 320,
     r: 20,
     hp: 3 + Math.floor((round - 1) / 2),
-    speed: 0.75 + Math.random() * 0.45 + (round - 1) * 0.08,
+    speed: 0.55 + Math.random() * 0.35 + (round - 1) * 0.06,
     wobble: Math.random() * Math.PI * 2,
     flash: 0
   });
@@ -375,7 +375,7 @@ function draw(now) {
   ctx.strokeRect(12, 12, 455, 58);
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 18px Arial';
-  ctx.fillText('STEP 15  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8  Gun Lv ' + weaponLevel, 22, 37);
+  ctx.fillText('STEP 16  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8  Gun Lv ' + weaponLevel, 22, 37);
 
   ctx.fillStyle = '#37474f';
   ctx.fillRect(22, 48, 335, 12);
