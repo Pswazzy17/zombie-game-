@@ -14,7 +14,7 @@
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 
-let player, zombies, bullets, particles, score, health, gameOver, round, roundKills, roundBannerUntil, waveBreakUntil, pendingWaveSize, drops, weaponLevel, weaponBannerUntil;
+let player, zombies, bullets, particles, score, health, gameOver, round, roundKills, roundBannerUntil, waveBreakUntil, pendingWaveSize, drops, weaponLevel, weaponBannerUntil, powerText, speedUntil, rapidUntil, shieldUntil;
 let target = null;
 let lastShot = 0, lastSpawn = 0, lastDamage = 0;
 let aimAngle = 0;
@@ -64,6 +64,10 @@ function resetGame() {
   drops = [];
   weaponLevel = 1;
   weaponBannerUntil = 0;
+  powerText = '';
+  speedUntil = 0;
+  rapidUntil = 0;
+  shieldUntil = 0;
   health = 100;
   gameOver = false;
   target = null;
@@ -132,8 +136,8 @@ function update(now) {
     const dy = target.y - player.y;
     const d = Math.hypot(dx, dy);
     if (d > 4) {
-      player.x += dx / d * player.speed;
-      player.y += dy / d * player.speed;
+      player.x += dx / d * player.speed * (now < speedUntil ? 1.6 : 1);
+      player.y += dy / d * player.speed * (now < speedUntil ? 1.6 : 1);
     }
   }
   player.x = Math.max(player.r, Math.min(600 - player.r, player.x));
@@ -156,7 +160,7 @@ function update(now) {
   if (near) aimAngle = Math.atan2(near.y - player.y, near.x - player.x);
 
   const weapon = currentWeapon();
-  if (near && now - lastShot > weapon.fireEvery) {
+  if (near && now - lastShot > weapon.fireEvery * (now < rapidUntil ? 0.45 : 1)) {
     for (const off of weapon.angles) {
       const a = aimAngle + off + (weapon.name === 'MACHINE GUN' ? (Math.random() - 0.5) * 0.08 : 0);
       bullets.push({
@@ -185,7 +189,7 @@ function update(now) {
     z.wobble += 0.08;
     if (z.flash > 0) z.flash--;
 
-    if (d < player.r + z.r && now - lastDamage > 500) {
+    if (d < player.r + z.r && now - lastDamage > 500 && now >= shieldUntil) {
       health -= 10;
       lastDamage = now;
       burst(player.x, player.y, '#ff5252', 8);
@@ -208,8 +212,9 @@ function update(now) {
           roundKills++;
           burst(z.x, z.y, '#76ff03', 18);
           soundZombieDie();
-          if (weaponLevel < 5 && Math.random() < 0.25) {
-            drops.push({ x: z.x, y: z.y, until: now + 10000 });
+          if (Math.random() < 0.3) {
+            const types = ['gun','health','speed','rapid','shield','bomb'];
+            drops.push({ x: z.x, y: z.y, until: now + 10000, type: types[Math.floor(Math.random() * types.length)] });
           }
           if (roundKills >= 8) {
             round++;
@@ -232,10 +237,23 @@ function update(now) {
   for (const d of drops) {
     if (Math.hypot(d.x - player.x, d.y - player.y) < player.r + 16) {
       d.taken = true;
-      weaponLevel = Math.min(5, weaponLevel + 1);
       weaponBannerUntil = now + 1800;
-      burst(player.x, player.y, '#ffb300', 16);
       soundPickup();
+      if (d.type === 'health') { health = Math.min(100, health + 30); powerText = '+30 HEALTH!'; burst(player.x, player.y, '#00e676', 16); }
+      else if (d.type === 'speed') { speedUntil = now + 8000; powerText = 'SPEED BOOST!'; burst(player.x, player.y, '#40c4ff', 16); }
+      else if (d.type === 'rapid') { rapidUntil = now + 8000; powerText = 'RAPID FIRE!'; burst(player.x, player.y, '#ffea00', 16); }
+      else if (d.type === 'shield') { shieldUntil = now + 8000; powerText = 'SHIELD ON!'; burst(player.x, player.y, '#b388ff', 16); }
+      else if (d.type === 'bomb') {
+        powerText = 'BOMB! Screen cleared!';
+        for (const z of zombies) burst(z.x, z.y, '#ff9100', 10);
+        score += zombies.length;
+        zombies = [];
+        playTone(120, 35, 0.6, 'sawtooth', 0.16);
+      } else {
+        weaponLevel = Math.min(5, weaponLevel + 1);
+        powerText = 'WEAPON UPGRADED! Lv ' + weaponLevel;
+        burst(player.x, player.y, '#ffb300', 16);
+      }
     }
   }
   drops = drops.filter(d => !d.taken && now < d.until);
@@ -410,9 +428,10 @@ function draw(now) {
   for (const d of drops) {
     ctx.save();
     ctx.translate(d.x, d.y);
-    ctx.shadowColor = '#ffb300';
+    const dropStyle = {gun:['#ff8f00','GUN'],health:['#00c853','+HP'],speed:['#2979ff','SPEED'],rapid:['#ffd600','RAPID'],shield:['#7c4dff','SHIELD'],bomb:['#d50000','BOMB']}[d.type || 'gun'];
+    ctx.shadowColor = dropStyle[0];
     ctx.shadowBlur = 16;
-    ctx.fillStyle = '#ff8f00';
+    ctx.fillStyle = dropStyle[0];
     ctx.beginPath(); ctx.arc(0, 0, 15, 0, Math.PI * 2); ctx.fill();
     ctx.shadowBlur = 0;
     ctx.fillStyle = '#263238';
@@ -421,7 +440,7 @@ function draw(now) {
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 11px Arial';
     ctx.textAlign = 'center';
-    ctx.fillText('GUN', 0, -20);
+    ctx.fillText(dropStyle[1], 0, -20);
     ctx.restore();
   }
 
@@ -439,6 +458,11 @@ function draw(now) {
   }
 
   drawPlayer(now);
+  if (now < shieldUntil) {
+    ctx.strokeStyle = 'rgba(179,136,255,0.9)';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(player.x, player.y, 34 + Math.sin(now / 120) * 3, 0, Math.PI * 2); ctx.stroke();
+  }
 
   for (const p of particles) {
     ctx.globalAlpha = Math.max(0, p.life / 22);
@@ -453,7 +477,7 @@ function draw(now) {
   ctx.strokeRect(12, 12, 500, 58);
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 18px Arial';
-  ctx.fillText('STEP 19  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8  ' + currentWeapon().name, 22, 37);
+  ctx.fillText('STEP 20  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8  ' + currentWeapon().name, 22, 37);
 
   ctx.fillStyle = '#37474f';
   ctx.fillRect(22, 48, 335, 12);
@@ -477,7 +501,7 @@ function draw(now) {
     ctx.fillStyle = '#ffb300';
     ctx.font = 'bold 30px Arial';
     ctx.textAlign = 'center';
-    ctx.fillText('WEAPON UPGRADED! Lv ' + weaponLevel, 300, 120);
+    ctx.fillText(powerText, 300, 120);
     ctx.textAlign = 'left';
   }
 
