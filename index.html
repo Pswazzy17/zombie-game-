@@ -16,6 +16,16 @@ const ctx = canvas.getContext('2d');
 
 let player, zombies, bullets, particles, score, health, gameOver, round, roundKills, roundBannerUntil, waveBreakUntil, pendingWaveSize, drops, weaponLevel, weaponBannerUntil, powerText, speedUntil, rapidUntil, shieldUntil;
 let target = null;
+let shopOpen = false;
+let damageBonus = 0;
+let shopMsg = '';
+const SHOP_ITEMS = [
+  { id:'heal',   label:'HEAL +50',      cost:5,  x:110, y:140, w:180, h:64 },
+  { id:'shield', label:'SHIELD 15s',    cost:8,  x:310, y:140, w:180, h:64 },
+  { id:'damage', label:'DAMAGE +1',     cost:12, x:110, y:216, w:180, h:64 },
+  { id:'speed',  label:'SPEED UP',      cost:10, x:310, y:216, w:180, h:64 }
+];
+const NEXT_WAVE_BTN = { x:180, y:296, w:240, h:48 };
 let camX = -300, camY = -200;
 let lastShot = 0, lastSpawn = 0, lastDamage = 0;
 let aimAngle = 0;
@@ -73,6 +83,9 @@ function resetGame() {
   shieldUntil = 0;
   health = 100;
   gameOver = false;
+  shopOpen = false;
+  damageBonus = 0;
+  shopMsg = '';
   target = null;
   lastShot = 0;
   lastSpawn = 0;
@@ -164,6 +177,7 @@ canvas.addEventListener('pointerdown', e => {
   if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
   if (audioCtx.state === 'suspended') audioCtx.resume();
   if (gameOver) { resetGame(); return; }
+  if (shopOpen) { shopTap(pointerPos(e)); return; }
   target = pointerPos(e);
 });
 canvas.addEventListener('pointermove', e => {
@@ -172,6 +186,36 @@ canvas.addEventListener('pointermove', e => {
 canvas.addEventListener('pointerup', () => target = null);
 canvas.addEventListener('pointercancel', () => target = null);
 
+function shopTap(pos) {
+  const now = performance.now();
+  if (pos.x >= NEXT_WAVE_BTN.x && pos.x <= NEXT_WAVE_BTN.x + NEXT_WAVE_BTN.w &&
+      pos.y >= NEXT_WAVE_BTN.y && pos.y <= NEXT_WAVE_BTN.y + NEXT_WAVE_BTN.h) {
+    shopOpen = false;
+    target = null;
+    roundBannerUntil = now + 2000;
+    waveBreakUntil = now + 1200;
+    soundWave();
+    return;
+  }
+  for (const item of SHOP_ITEMS) {
+    if (pos.x >= item.x && pos.x <= item.x + item.w && pos.y >= item.y && pos.y <= item.y + item.h) {
+      buyItem(item, now);
+      return;
+    }
+  }
+}
+function buyItem(item, now) {
+  if (item.id === 'heal' && health >= 100) { shopMsg = 'Health already full!'; return; }
+  if (item.id === 'damage' && damageBonus >= 3) { shopMsg = 'Damage maxed out!'; return; }
+  if (item.id === 'speed' && player.speed >= 4.5) { shopMsg = 'Speed maxed out!'; return; }
+  if (score < item.cost) { shopMsg = 'Need ' + (item.cost - score) + ' more score!'; playTone(180, 90, 0.15, 'square', 0.08); return; }
+  score -= item.cost;
+  if (item.id === 'heal') { health = Math.min(100, health + 50); shopMsg = '+50 HEALTH!'; }
+  else if (item.id === 'shield') { shieldUntil = now + 15000; shopMsg = 'SHIELD ON for 15s!'; }
+  else if (item.id === 'damage') { damageBonus++; shopMsg = 'DAMAGE UP! Now +' + damageBonus; }
+  else if (item.id === 'speed') { player.speed = Math.min(4.5, player.speed + 0.3); shopMsg = 'SPEED UP! Now ' + player.speed.toFixed(1); }
+  soundPickup();
+}
 function nearestZombie() {
   let best = null, bestDist = Infinity;
   for (const z of zombies) {
@@ -191,6 +235,7 @@ function burst(x, y, color, amount) {
 
 function update(now) {
   if (gameOver) return;
+  if (shopOpen) return;
 
   if (target) {
     const dx = (target.x + camX) - player.x;
@@ -233,7 +278,7 @@ function update(now) {
         y: player.y + Math.sin(a) * 28,
         vx: Math.cos(a) * weapon.speed,
         vy: Math.sin(a) * weapon.speed,
-        dmg: weapon.dmg + (weaponLevel >= 5 ? 1 : 0),
+        dmg: weapon.dmg + damageBonus + (weaponLevel >= 5 ? 1 : 0),
         color: weapon.color,
         size: weapon.size
       });
@@ -291,11 +336,14 @@ function update(now) {
           if (roundKills >= 8) {
             round++;
             roundKills = 0;
-            roundBannerUntil = now + 3000;
-            waveBreakUntil = now + 3000;
+            roundBannerUntil = 0;
+            waveBreakUntil = Infinity;
             health = Math.min(100, health + 20);
             zombies = [];
             bullets = [];
+            target = null;
+            shopOpen = true;
+            shopMsg = 'Spend your score, then tap NEXT WAVE';
             pendingWaveSize = Math.min(3 + round, 10);
           }
         }
@@ -585,7 +633,7 @@ function draw(now) {
   ctx.strokeRect(12, 12, 500, 58);
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 18px Arial';
-  ctx.fillText('STEP 24  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8  ' + currentWeapon().name, 22, 37);
+  ctx.fillText('STEP 25  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8  ' + currentWeapon().name, 22, 37);
 
   ctx.fillStyle = '#37474f';
   ctx.fillRect(22, 48, 335, 12);
@@ -617,6 +665,51 @@ function draw(now) {
     ctx.font = 'bold 30px Arial';
     ctx.textAlign = 'center';
     ctx.fillText(powerText, 300, 120);
+    ctx.textAlign = 'left';
+  }
+
+  if (shopOpen && !gameOver) {
+    ctx.fillStyle = 'rgba(0,0,0,0.78)';
+    ctx.fillRect(0, 0, 600, 400);
+    ctx.fillStyle = '#102027';
+    ctx.fillRect(90, 45, 420, 320);
+    ctx.strokeStyle = '#ffb300';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(90, 45, 420, 320);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffee58';
+    ctx.font = 'bold 34px Arial';
+    ctx.fillText('WAVE CLEARED!', 300, 88);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 20px Arial';
+    ctx.fillText('SHOP  -  Score: ' + score + '  -  Health: ' + Math.ceil(health), 300, 118);
+    for (const item of SHOP_ITEMS) {
+      const maxed = (item.id === 'heal' && health >= 100) || (item.id === 'damage' && damageBonus >= 3) || (item.id === 'speed' && player.speed >= 4.5);
+      const afford = score >= item.cost && !maxed;
+      ctx.fillStyle = afford ? '#1b5e20' : '#37474f';
+      ctx.fillRect(item.x, item.y, item.w, item.h);
+      ctx.strokeStyle = afford ? '#00e676' : '#78909c';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(item.x, item.y, item.w, item.h);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 19px Arial';
+      ctx.fillText(item.label, item.x + item.w / 2, item.y + 28);
+      ctx.fillStyle = afford ? '#ffee58' : '#b0bec5';
+      ctx.font = 'bold 16px Arial';
+      const sub = maxed ? 'MAXED' : ('Cost: ' + item.cost + ' score');
+      ctx.fillText(sub, item.x + item.w / 2, item.y + 52);
+    }
+    ctx.fillStyle = '#ffb300';
+    ctx.font = 'bold 16px Arial';
+    ctx.fillText(shopMsg, 300, 292);
+    ctx.fillStyle = '#e65100';
+    ctx.fillRect(NEXT_WAVE_BTN.x, NEXT_WAVE_BTN.y, NEXT_WAVE_BTN.w, NEXT_WAVE_BTN.h);
+    ctx.strokeStyle = '#ffee58';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(NEXT_WAVE_BTN.x, NEXT_WAVE_BTN.y, NEXT_WAVE_BTN.w, NEXT_WAVE_BTN.h);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 24px Arial';
+    ctx.fillText('NEXT WAVE ' + round + ' >', 300, NEXT_WAVE_BTN.y + 32);
     ctx.textAlign = 'left';
   }
 
