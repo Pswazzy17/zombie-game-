@@ -46,13 +46,13 @@ function shiftTimers(dur) {
   if (weaponBannerUntil > pausedAt) weaponBannerUntil += dur;
   if (roundBannerUntil > pausedAt) roundBannerUntil += dur;
   if (waveBreakUntil > pausedAt && waveBreakUntil !== Infinity) waveBreakUntil += dur;
-  if (shopOpenedAt > pausedAt) shopOpenedAt += dur;
-  if (lastShot > pausedAt) lastShot += dur;
-  if (lastSpawn > pausedAt) lastSpawn += dur;
-  if (lastDamage > pausedAt) lastDamage += dur;
-  for (const d of drops) d.until += dur;
-  for (const g of goo) g.until += dur;
-  for (const z of zombies) if (z.nextSpit > pausedAt) z.nextSpit += dur;
+  if (shopOpenedAt) shopOpenedAt += dur; // else NEXT WAVE double-counts the pause
+  lastShot += dur;
+  lastSpawn += dur;
+  lastDamage += dur;
+  for (const d of drops) if (d.until > pausedAt) d.until += dur;
+  for (const g of goo) if (g.until > pausedAt) g.until += dur;
+  for (const z of zombies) if (z.nextSpit) z.nextSpit += dur;
 }
 function togglePause(now) {
   if (gameOver) return;
@@ -245,7 +245,7 @@ function spawnZombie() {
     speed: type === 'tank' ? 0.32 : (type === 'runner' ? 1.35 + Math.random() * 0.3 + (round - 3) * 0.03 : (type === 'spitter' ? 0.5 : baseSpeed)),
     wobble: Math.random() * Math.PI * 2,
     flash: 0,
-    nextSpit: 0
+    nextSpit: type === 'spitter' ? performance.now() + 1200 : 0
   };
   collideBuildings(nz);
   zombies.push(nz);
@@ -314,7 +314,7 @@ function shopTap(pos) {
       if (speedUntil > shopOpenedAt) speedUntil += paused;
       if (rapidUntil > shopOpenedAt) rapidUntil += paused;
       if (weaponBannerUntil > shopOpenedAt) weaponBannerUntil += paused;
-      for (const d of drops) d.until += paused;
+      for (const d of drops) if (d.until > shopOpenedAt) d.until += paused;
       shopOpenedAt = 0;
     }
     roundBannerUntil = now + 2000;
@@ -338,11 +338,11 @@ function buyItem(item, now) {
   if (score < item.cost) { shopMsg = 'Need ' + (item.cost - score) + ' more score!'; playTone(180, 90, 0.15, 'square', 0.08); return; }
   score -= item.cost;
   if (item.id === 'heal') { health = Math.min(maxHealth, health + 50); shopMsg = '+50 HEALTH!'; }
-  else if (item.id === 'shield') { shieldUntil = now + 15000; shopMsg = 'SHIELD ON for 15s!'; }
+  else if (item.id === 'shield') { shieldUntil = Math.max(shieldUntil, shopOpen && shopOpenedAt ? shopOpenedAt : now) + 15000; shopMsg = 'SHIELD ON for 15s!'; }
   else if (item.id === 'damage') { damageBonus++; shopMsg = 'DAMAGE UP! Now +' + damageBonus; }
   else if (item.id === 'speed') { player.speed = Math.min(4.5, player.speed + 0.3); shopMsg = 'SPEED UP! Now ' + player.speed.toFixed(1); }
   else if (item.id === 'maxhp') { maxHealth += 25; health += 25; shopMsg = 'MAX HP UP! Now ' + maxHealth; }
-  else if (item.id === 'rapid') { rapidUntil = now + 20000; shopMsg = 'RAPID FIRE for 20s!'; }
+  else if (item.id === 'rapid') { rapidUntil = Math.max(rapidUntil, shopOpen && shopOpenedAt ? shopOpenedAt : now) + 20000; shopMsg = 'RAPID FIRE for 20s!'; }
   soundPickup();
 }
 function nearestZombie() {
@@ -546,9 +546,9 @@ function update(now) {
       weaponBannerUntil = now + 1800;
       soundPickup();
       if (d.type === 'health') { health = Math.min(maxHealth, health + 30); powerText = '+30 HEALTH!'; burst(player.x, player.y, '#00e676', 16); }
-      else if (d.type === 'speed') { speedUntil = now + 8000; powerText = 'SPEED BOOST!'; burst(player.x, player.y, '#40c4ff', 16); }
-      else if (d.type === 'rapid') { rapidUntil = now + 8000; powerText = 'RAPID FIRE!'; burst(player.x, player.y, '#ffea00', 16); }
-      else if (d.type === 'shield') { shieldUntil = now + 8000; powerText = 'SHIELD ON!'; burst(player.x, player.y, '#b388ff', 16); }
+      else if (d.type === 'speed') { speedUntil = Math.max(speedUntil, now + 8000); powerText = 'SPEED BOOST!'; burst(player.x, player.y, '#40c4ff', 16); }
+      else if (d.type === 'rapid') { rapidUntil = Math.max(rapidUntil, now + 8000); powerText = 'RAPID FIRE!'; burst(player.x, player.y, '#ffea00', 16); }
+      else if (d.type === 'shield') { shieldUntil = Math.max(shieldUntil, now + 8000); powerText = 'SHIELD ON!'; burst(player.x, player.y, '#b388ff', 16); }
       else if (d.type === 'bomb') {
         powerText = 'BOMB! Screen cleared!';
         const victims = zombies.filter(z => !z.boss && !z.dead);
@@ -680,8 +680,10 @@ function drawZombie(z) {
   ctx.beginPath(); ctx.moveTo(-12, 8); ctx.lineTo(-5, 10); ctx.lineTo(-1, 15); ctx.stroke();
 
   if ((z.type === 'tank' || z.type === 'spitter') && !z.boss) {
+    ctx.save(); ctx.rotate(-angle);
     ctx.fillStyle = z.type === 'tank' ? '#ffccbc' : '#a7ffeb'; ctx.font = 'bold 11px Arial'; ctx.textAlign = 'center';
     ctx.fillText(z.type === 'tank' ? 'TANK' : 'SPITTER', 0, -26); ctx.textAlign = 'left';
+    ctx.restore();
   }
   if (z.boss) {
     ctx.fillStyle = '#ffd600';
@@ -913,9 +915,9 @@ function draw(now) {
   ctx.fillText('MAP ' + (dark > 0.5 ? 'NIGHT' : (dark > 0.1 ? 'DUSK' : 'DAY')), mm.x + 4, mm.y + 12);
 
   ctx.fillStyle = 'rgba(0,0,0,0.55)';
-  ctx.fillRect(12, 12, 494, 58);
+  ctx.fillRect(12, 12, 462, 58);
   ctx.strokeStyle = 'rgba(255,255,255,0.25)';
-  ctx.strokeRect(12, 12, 494, 58);
+  ctx.strokeRect(12, 12, 462, 58);
   ctx.fillStyle = '#ffffff';
   const hudText = 'v1.2  Score: ' + score + '  Wave: ' + round + '  Kills: ' + roundKills + '/' + killsNeeded() + '  ' + currentWeapon().name + '  Best W' + best.wave + '/' + best.score;
   ctx.font = 'bold ' + (hudText.length > 58 ? 13 : (hudText.length > 50 ? 14 : 16)) + 'px Arial';
