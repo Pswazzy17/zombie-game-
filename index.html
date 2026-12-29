@@ -48,6 +48,7 @@ const WEAPONS = [
   { name:'MACHINE GUN', fireEvery:140, angles:[0], speed:8, dmg:1, color:'#69f0ae', size:3 },
   { name:'RIFLE', fireEvery:650, angles:[0], speed:11, dmg:4, color:'#40c4ff', size:6 }
 ];
+function killsNeeded() { return 8 + round * 2; }
 function currentWeapon() { return WEAPONS[Math.min(round - 1, WEAPONS.length - 1)]; }
 
 function playTone(freq, endFreq, duration, type, volume) {
@@ -356,7 +357,7 @@ function update(now) {
             drops.push({ x: z.x, y: z.y, until: now + 10000, type: types[Math.floor(Math.random() * types.length)] });
           }
           // BUG FIX v1.1: don't open shop / clear zombies while the Toxic King is still alive
-          if (roundKills >= 8 && !zombies.some(other => other.boss && !other.dead)) {
+          if (roundKills >= killsNeeded() && !zombies.some(other => other.boss && !other.dead)) {
             round++;
             roundKills = 0;
             roundBannerUntil = 0;
@@ -665,7 +666,7 @@ function draw(now) {
   ctx.strokeRect(12, 12, 500, 58);
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 16px Arial';
-  ctx.fillText('v1.1  Score: ' + score + '  Wave: ' + round + '  Kills: ' + roundKills + '/8  ' + currentWeapon().name + '  Best W' + best.wave + '/' + best.score, 22, 37);
+  ctx.fillText('v1.1  Score: ' + score + '  Wave: ' + round + '  Kills: ' + roundKills + '/' + killsNeeded() + '  ' + currentWeapon().name + '  Best W' + best.wave + '/' + best.score, 22, 37);
 
   ctx.fillStyle = '#37474f';
   ctx.fillRect(22, 48, 335, 12);
