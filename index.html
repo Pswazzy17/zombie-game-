@@ -19,6 +19,17 @@ let target = null;
 let shopOpen = false;
 let damageBonus = 0;
 let shopMsg = '';
+let totalKills = 0;
+let newBest = false;
+let best = { wave: 0, score: 0, kills: 0 };
+try { const savedBest = JSON.parse(localStorage.getItem('zombieBestV1') || 'null'); if (savedBest) best = { wave: savedBest.wave|0, score: savedBest.score|0, kills: savedBest.kills|0 }; } catch (e) {}
+function updateBest() {
+  const beat = round > best.wave || score > best.score || totalKills > best.kills;
+  if (round > best.wave) best.wave = round;
+  if (score > best.score) best.score = score;
+  if (totalKills > best.kills) best.kills = totalKills;
+  if (beat) { newBest = true; try { localStorage.setItem('zombieBestV1', JSON.stringify(best)); } catch (e) {} }
+}
 const SHOP_ITEMS = [
   { id:'heal',   label:'HEAL +50',      cost:5,  x:110, y:140, w:180, h:64 },
   { id:'shield', label:'SHIELD 15s',    cost:8,  x:310, y:140, w:180, h:64 },
@@ -86,6 +97,8 @@ function resetGame() {
   shopOpen = false;
   damageBonus = 0;
   shopMsg = '';
+  totalKills = 0;
+  newBest = false;
   target = null;
   lastShot = 0;
   lastSpawn = 0;
@@ -144,10 +157,17 @@ function spawnZombie() {
   const half = unlockedHalf() + 120;
   sx = Math.max(-half, Math.min(half, sx));
   sy = Math.max(-half, Math.min(half, sy));
+  const roll = Math.random();
+  let type = 'normal';
+  if (round >= 4 && roll < 0.15) type = 'tank';
+  else if (round >= 3 && roll < (round >= 4 ? 0.40 : 0.25)) type = 'runner';
+  const baseHp = 3 + Math.floor((round - 1) / 2);
+  const baseSpeed = 0.55 + Math.random() * 0.35 + (round - 1) * 0.06;
   zombies.push({
-    x: sx, y: sy, r: 20,
-    hp: 3 + Math.floor((round - 1) / 2),
-    speed: 0.55 + Math.random() * 0.35 + (round - 1) * 0.06,
+    x: sx, y: sy, type: type,
+    r: type === 'tank' ? 30 : (type === 'runner' ? 16 : 20),
+    hp: type === 'tank' ? 18 + round * 2 : (type === 'runner' ? 2 : baseHp),
+    speed: type === 'tank' ? 0.32 : (type === 'runner' ? 1.35 + Math.random() * 0.3 + (round - 3) * 0.03 : baseSpeed),
     wobble: Math.random() * Math.PI * 2,
     flash: 0
   });
@@ -297,15 +317,15 @@ function update(now) {
     z.x += dx / d * z.speed;
     z.y += dy / d * z.speed;
     collideBuildings(z);
-    z.wobble += 0.08;
+    z.wobble += z.type === 'runner' ? 0.18 : (z.type === 'tank' ? 0.04 : 0.08);
     if (z.flash > 0) z.flash--;
 
     if (d < player.r + z.r && now - lastDamage > 500 && now >= shieldUntil) {
-      health -= z.boss ? 25 : 10;
+      health -= z.boss ? 25 : (z.type === 'tank' ? 15 : 10);
       lastDamage = now;
       burst(player.x, player.y, '#ff5252', 8);
       soundHurt();
-      if (health <= 0) { health = 0; gameOver = true; soundGameOver(); }
+      if (health <= 0) { health = 0; gameOver = true; updateBest(); soundGameOver(); }
     }
   }
 
@@ -319,8 +339,10 @@ function update(now) {
         soundHit();
         if (z.hp <= 0 && !z.dead) {
           z.dead = true;
-          score += z.boss ? 10 : 1;
+          score += z.boss ? 10 : (z.type === 'tank' ? 3 : 1);
+          totalKills++;
           if (!z.boss) roundKills++;
+          updateBest();
           if (z.boss) {
             burst(z.x, z.y, '#ffea00', 60);
             powerText = 'BOSS DOWN! +10';
@@ -333,7 +355,8 @@ function update(now) {
             const types = ['gun','health','speed','rapid','shield','bomb'];
             drops.push({ x: z.x, y: z.y, until: now + 10000, type: types[Math.floor(Math.random() * types.length)] });
           }
-          if (roundKills >= 8) {
+          // BUG FIX v1.1: don't open shop / clear zombies while the Toxic King is still alive
+          if (roundKills >= 8 && !zombies.some(other => other.boss && !other.dead)) {
             round++;
             roundKills = 0;
             roundBannerUntil = 0;
@@ -345,6 +368,7 @@ function update(now) {
             shopOpen = true;
             shopMsg = 'Spend your score, then tap NEXT WAVE';
             pendingWaveSize = Math.min(3 + round, 10);
+            updateBest();
           }
         }
         break;
@@ -367,6 +391,8 @@ function update(now) {
         powerText = 'BOMB! Screen cleared!';
         for (const z of zombies) burst(z.x, z.y, '#ff9100', 10);
         score += zombies.length;
+        totalKills += zombies.length;
+        updateBest();
         zombies = [];
         playTone(120, 35, 0.6, 'sawtooth', 0.16);
       } else {
@@ -430,6 +456,8 @@ function drawZombie(z) {
   ctx.translate(z.x, z.y + bob);
   ctx.rotate(angle);
   if (z.boss) ctx.scale(2.2, 2.2);
+  else if (z.type === 'tank') ctx.scale(1.5, 1.5);
+  else if (z.type === 'runner') ctx.scale(0.85, 0.85);
 
   ctx.fillStyle = 'rgba(118,255,3,0.14)';
   ctx.beginPath(); ctx.arc(0, 0, 27, 0, Math.PI * 2); ctx.fill();
@@ -444,22 +472,22 @@ function drawZombie(z) {
   ctx.lineCap = 'round';
   ctx.beginPath(); ctx.moveTo(-6, -8); ctx.lineTo(-18 - zstep, -12); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(-6, 8); ctx.lineTo(-18 + zstep, 12); ctx.stroke();
-  ctx.fillStyle = z.flash ? '#ffffff' : '#7b1fa2';
+  ctx.fillStyle = z.flash ? '#ffffff' : (z.type === 'runner' ? '#e65100' : (z.type === 'tank' ? '#4e342e' : '#7b1fa2'));
   ctx.beginPath(); ctx.arc(-21 - zstep, -12, 5.5, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.arc(-21 + zstep, 12, 5.5, 0, Math.PI * 2); ctx.fill();
 
-  ctx.strokeStyle = z.flash ? '#ffffff' : '#7b1fa2';
+  ctx.strokeStyle = z.flash ? '#ffffff' : (z.type === 'runner' ? '#e65100' : (z.type === 'tank' ? '#4e342e' : '#7b1fa2'));
   ctx.lineWidth = 8;
   ctx.lineCap = 'round';
   ctx.beginPath(); ctx.moveTo(8, -11); ctx.lineTo(27, -16); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(8, 11); ctx.lineTo(27, 16); ctx.stroke();
-  ctx.fillStyle = z.flash ? '#ffffff' : '#9c27b0';
+  ctx.fillStyle = z.flash ? '#ffffff' : (z.type === 'runner' ? '#ff9800' : (z.type === 'tank' ? '#6d4c41' : '#9c27b0'));
   ctx.beginPath(); ctx.arc(29, -16, 5, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.arc(29, 16, 5, 0, Math.PI * 2); ctx.fill();
 
-  ctx.fillStyle = z.flash ? '#ffffff' : '#4a148c';
+  ctx.fillStyle = z.flash ? '#ffffff' : (z.type === 'runner' ? '#bf360c' : (z.type === 'tank' ? '#3e2723' : '#4a148c'));
   ctx.beginPath(); ctx.arc(0, 0, 20, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = z.flash ? '#ffffff' : '#9c27b0';
+  ctx.fillStyle = z.flash ? '#ffffff' : (z.type === 'runner' ? '#ff6d00' : (z.type === 'tank' ? '#795548' : '#9c27b0'));
   ctx.beginPath(); ctx.arc(5, 0, 14, 0, Math.PI * 2); ctx.fill();
 
   ctx.shadowColor = '#76ff03';
@@ -474,6 +502,10 @@ function drawZombie(z) {
   ctx.beginPath(); ctx.moveTo(-8, -10); ctx.lineTo(-2, -3); ctx.lineTo(-7, 3); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(-12, 8); ctx.lineTo(-5, 10); ctx.lineTo(-1, 15); ctx.stroke();
 
+  if (z.type === 'tank' && !z.boss) {
+    ctx.fillStyle = '#ffccbc'; ctx.font = 'bold 11px Arial'; ctx.textAlign = 'center';
+    ctx.fillText('TANK', 0, -26); ctx.textAlign = 'left';
+  }
   if (z.boss) {
     ctx.fillStyle = '#ffd600';
     ctx.beginPath();
@@ -632,8 +664,8 @@ function draw(now) {
   ctx.strokeStyle = 'rgba(255,255,255,0.25)';
   ctx.strokeRect(12, 12, 500, 58);
   ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 18px Arial';
-  ctx.fillText('STEP 25  Score: ' + score + '  Round: ' + round + '  Kills: ' + roundKills + '/8  ' + currentWeapon().name, 22, 37);
+  ctx.font = 'bold 16px Arial';
+  ctx.fillText('v1.1  Score: ' + score + '  Wave: ' + round + '  Kills: ' + roundKills + '/8  ' + currentWeapon().name + '  Best W' + best.wave + '/' + best.score, 22, 37);
 
   ctx.fillStyle = '#37474f';
   ctx.fillRect(22, 48, 335, 12);
@@ -722,9 +754,13 @@ function draw(now) {
     ctx.fillText('GAME OVER', 300, 175);
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 26px Arial';
-    ctx.fillText('Score: ' + score + '  Round: ' + round, 300, 220);
+    ctx.fillText('Score: ' + score + '  Wave: ' + round + '  Kills: ' + totalKills, 300, 215);
+    ctx.font = 'bold 20px Arial';
+    ctx.fillStyle = '#ffee58';
+    ctx.fillText((newBest ? 'NEW BEST!  ' : 'BEST:  ') + 'Wave ' + best.wave + '  Score ' + best.score + '  Kills ' + best.kills, 300, 248);
+    ctx.fillStyle = '#ffffff';
     ctx.font = '20px Arial';
-    ctx.fillText('Tap to restart', 300, 260);
+    ctx.fillText('Tap to restart', 300, 285);
     ctx.textAlign = 'left';
   }
 }
