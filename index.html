@@ -191,6 +191,20 @@ function soundBoss() { playTone(98, 49, 0.8, 'sawtooth', 0.16); setTimeout(() =>
 function soundSpit() { playTone(500, 900, 0.16, 'sawtooth', 0.06); }
 function soundPickup() { playTone(523, 523, 0.12, 'triangle', 0.12); setTimeout(() => playTone(784, 784, 0.18, 'triangle', 0.12), 110); }
 
+const CITIES = [
+  { name:'TOXIC TOWN', ground:'#1b2a1e', street:'#263238', houses:['#5d4037','#6d4c41','#546e7a','#795548'], roof:'#8d2f2f', store:['#37474f','#00838f'], tint:'rgba(118,255,3,0.05)', rain:1, fog:1, rainColor:'rgba(174,194,224,0.45)',
+    labels:{house:'HOUSE',store:'STORE',hospital:'HOSPITAL',police:'POLICE',gas:'GAS',safe:'SAFE HOUSE'} },
+  { name:'NEON CITY', ground:'#12082b', street:'#1d1440', houses:['#311b92','#4527a0','#006064','#880e4f'], roof:'#00e5ff', store:['#1a237e','#d500f9'], tint:'rgba(213,0,249,0.06)', rain:0.7, fog:0.7, rainColor:'rgba(255,128,171,0.45)',
+    labels:{house:'APTS',store:'ARCADE',hospital:'CLINIC',police:'PRECINCT',gas:'CHARGE',safe:'SAFE HOUSE'} },
+  { name:'DESERT TOWN', ground:'#8a6d3b', street:'#5d4a2f', houses:['#a1887f','#bcaaa4','#8d6e63','#d7ccc8'], roof:'#bf360c', store:['#6d4c41','#ef6c00'], tint:'rgba(255,145,0,0.07)', rain:0.1, fog:0.4, rainColor:'rgba(255,224,178,0.35)',
+    labels:{house:'ADOBE',store:'MARKET',hospital:'CLINIC',police:'SHERIFF',gas:'FUEL',safe:'SAFE HOUSE'} },
+  { name:'SNOW CITY', ground:'#b0bec5', street:'#607d8b', houses:['#eceff1','#cfd8dc','#90a4ae','#b3e5fc'], roof:'#1565c0', store:['#37474f','#29b6f6'], tint:'rgba(179,229,252,0.10)', rain:0.5, fog:0.8, rainColor:'rgba(255,255,255,0.7)',
+    labels:{house:'CABIN',store:'SHOP',hospital:'HOSPITAL',police:'POLICE',gas:'GAS',safe:'SAFE HOUSE'} },
+  { name:'HAUNTED CITY', ground:'#14181a', street:'#1e2428', houses:['#263238','#37474f','#311b92','#212121'], roof:'#4a148c', store:['#212121','#6a1b9a'], tint:'rgba(124,77,255,0.08)', rain:1.2, fog:2, rainColor:'rgba(179,157,219,0.45)',
+    labels:{house:'MANOR',store:'ODD SHOP',hospital:'ASYLUM',police:'JAIL',gas:'GAS',safe:'SAFE HOUSE'} }
+];
+function cityIndexForWave(w) { return Math.floor((Math.max(1, w) - 1) / 2) % CITIES.length; }
+function currentCity() { return CITIES[cityIndexForWave(round)]; }
 function resetGame() {
   player = { x:0, y:0, r:18, speed:3 };
   camX = -300; camY = -200;
@@ -238,9 +252,10 @@ function resetGame() {
 }
 resetGame();
 
+
 function unlockedHalf() { return 550 + Math.floor((round - 1) / 2) * 450; }
 function buildingAt(bx, by) {
-  const h = Math.abs((bx * 73856093) ^ (by * 19349663)) % 100;
+  const h = Math.abs((bx * 73856093) ^ (by * 19349663) ^ (cityIndexForWave(round) * 2654435761)) % 100;
   const forcedSafe = ((bx % 3) + 3) % 3 === 0 && ((by % 3) + 3) % 3 === 0;
   if (h < 18 && !forcedSafe) return null;
   let type = h < 56 ? 'house' : (h < 71 ? 'store' : (h < 81 ? 'hospital' : (h < 91 ? 'police' : 'gas')));
@@ -530,7 +545,9 @@ function burst(x, y, color, amount) {
 function checkWaveClear(now) {
   if (gameOver || shopOpen || roundKills < killsNeeded()) return false;
   if (zombies.some(z => z.boss && !z.dead)) return false;
+  const prevCity = cityIndexForWave(round);
   round++;
+  const cityChanged = cityIndexForWave(round) !== prevCity;
   roundKills = 0;
   roundBannerUntil = 0;
   waveBreakUntil = Infinity;
@@ -544,7 +561,8 @@ function checkWaveClear(now) {
   activePointer = null;
   shopOpen = true;
   shopOpenedAt = now;
-  shopMsg = 'Spend your score, then tap NEXT WAVE';
+  shopMsg = cityChanged ? 'NOW ENTERING: ' + currentCity().name + '!' : 'Spend your score, then tap NEXT WAVE';
+  if (cityChanged) { collideBuildings(player); for (const d of drops) collideBuildings(d); }
   pendingWaveSize = Math.min(3 + round, 10);
   updateBest(); checkAchievements(now); checkDaily(now);
   return true;
@@ -756,10 +774,11 @@ function update(now) {
 }
 
 function drawBackground() {
-  ctx.fillStyle = '#1b2a1e';
+  const city = currentCity();
+  ctx.fillStyle = city.ground;
   ctx.fillRect(camX, camY, 600, 400);
   // streets
-  ctx.fillStyle = '#263238';
+  ctx.fillStyle = city.street;
   const rx0 = Math.floor(camX / 320) * 320, ry0 = Math.floor(camY / 320) * 320;
   for (let x = rx0 - 320; x < camX + 700; x += 320) ctx.fillRect(x - 45, camY, 90, 400);
   for (let y = ry0 - 320; y < camY + 500; y += 320) ctx.fillRect(camX, y - 45, 600, 90);
@@ -767,9 +786,10 @@ function drawBackground() {
   for (const b of nearbyBuildings(camX + 300, camY + 200, 560)) {
     ctx.fillStyle = 'rgba(0,0,0,0.4)';
     ctx.fillRect(b.x + 6, b.y + 8, b.w, b.h);
-    const bStyle = { house:[['#5d4037','#6d4c41','#546e7a','#795548'][b.hue % 4], '#8d2f2f', 'HOUSE'],
-      store:['#37474f', '#00838f', 'STORE'], hospital:['#eceff1', '#ffffff', 'HOSPITAL'],
-      police:['#1a237e', '#283593', 'POLICE'], gas:['#4e342e', '#e65100', 'GAS'], safe:['#1b5e20', '#2e7d32', 'SAFE HOUSE'] }[b.type || 'house'];
+    const bType = b.type || 'house';
+    const bStyle = { house:[city.houses[b.hue % 4], city.roof, city.labels.house],
+      store:[city.store[0], city.store[1], city.labels.store], hospital:['#eceff1', '#ffffff', city.labels.hospital],
+      police:['#1a237e', '#283593', city.labels.police], gas:['#4e342e', '#e65100', city.labels.gas], safe:['#1b5e20', '#2e7d32', 'SAFE HOUSE'] }[bType];
     ctx.fillStyle = bStyle[0];
     ctx.fillRect(b.x, b.y, b.w, b.h);
     ctx.fillStyle = bStyle[1];
@@ -803,7 +823,7 @@ function drawBackground() {
   ctx.setLineDash([]);
   ctx.fillStyle = 'rgba(255,234,0,0.9)';
   ctx.font = 'bold 15px Arial';
-  ctx.fillText('NEW AREA OPENS EVERY 2 WAVES', -half + 12, -half + 24);
+  ctx.fillText('NEW CITY EVERY 2 WAVES', -half + 12, -half + 24);
   const sb = safeHouseNear(player.x, player.y);
   if (sb){ ctx.strokeStyle='rgba(0,230,118,0.55)'; ctx.lineWidth=3; ctx.setLineDash([10,8]);
     ctx.beginPath(); ctx.arc(sb.x+sb.w/2, sb.y+sb.h/2, 270, 0, Math.PI*2); ctx.stroke(); ctx.setLineDash([]); }
@@ -1084,9 +1104,10 @@ function draw(now) {
       ctx.beginPath(); ctx.arc(sx, sy, 70, 0, Math.PI * 2); ctx.fill();
     }
   }
-  // rain (heavier at night) + drifting fog
-  const rainCount = Math.round(45 + 55 * dark);
-  ctx.strokeStyle = 'rgba(174,194,224,0.45)';
+  ctx.fillStyle = currentCity().tint; ctx.fillRect(0, 0, 600, 400);
+  // rain (heavier at night, per-city amount) + drifting fog
+  const rainCount = Math.round((45 + 55 * dark) * currentCity().rain);
+  ctx.strokeStyle = currentCity().rainColor;
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let i = 0; i < rainCount; i++) {
@@ -1096,7 +1117,7 @@ function draw(now) {
   }
   ctx.stroke();
   ctx.fillStyle = 'rgba(200,220,255,' + (0.05 + 0.07 * dark).toFixed(3) + ')';
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < Math.round(5 * currentCity().fog); i++) {
     const fx = ((i * 180 + now * 0.012 * (1 + i * 0.3)) % 800) - 100;
     const fy = 40 + i * 80 + Math.sin(now / 3000 + i) * 14;
     ctx.beginPath(); ctx.ellipse(fx, fy, 150, 26, 0, 0, Math.PI * 2); ctx.fill();
@@ -1122,13 +1143,14 @@ function draw(now) {
   ctx.beginPath(); ctx.arc(mm.x + mm.w / 2, mm.y + mm.h / 2, 3.5, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#ffffff'; ctx.font = 'bold 10px Arial';
   ctx.fillText('MAP ' + (dark > 0.5 ? 'NIGHT' : (dark > 0.1 ? 'DUSK' : 'DAY')), mm.x + 4, mm.y + 12);
+  ctx.font = 'bold 9px Arial'; ctx.fillText(currentCity().name, mm.x + 4, mm.y + mm.h - 4);
 
   ctx.fillStyle = 'rgba(0,0,0,0.55)';
   ctx.fillRect(12, 12, 462, 58);
   ctx.strokeStyle = 'rgba(255,255,255,0.25)';
   ctx.strokeRect(12, 12, 462, 58);
   ctx.fillStyle = '#ffffff';
-  const hudText = 'v1.3  Score: ' + score + '  Wave: ' + round + '  Kills: ' + roundKills + '/' + killsNeeded() + '  ' + currentWeapon().name + '  Best W' + best.wave + '/' + best.score;
+  const hudText = 'v1.4  ' + currentCity().name + '  Score: ' + score + '  Wave: ' + round + '  Kills: ' + roundKills + '/' + killsNeeded() + '  ' + currentWeapon().name + '  Best W' + best.wave + '/' + best.score;
   ctx.font = 'bold ' + (hudText.length > 58 ? 13 : (hudText.length > 50 ? 14 : 16)) + 'px Arial';
   ctx.fillText(hudText, 22, 37);
 
@@ -1149,14 +1171,14 @@ function draw(now) {
   }
   if (now < roundBannerUntil && !gameOver) {
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    ctx.fillRect(150, 150, 300, 80);
+    ctx.fillRect(120, 150, 360, 80);
     ctx.fillStyle = '#ffee58';
     ctx.font = 'bold 42px Arial';
     ctx.textAlign = 'center';
     ctx.fillText(round % 5 === 0 ? 'BOSS WAVE!' : 'WAVE ' + round, 300, 190);
     ctx.fillStyle = '#ffffff';
     ctx.font = '18px Arial';
-    ctx.fillText(round % 10 === 0 ? 'The Toxic Queen is coming!' : (round % 5 === 0 ? 'The Toxic King is coming!' : (round % 2 === 1 && round > 1 ? 'NEW AREA OPEN!  +20 health' : (round <= 4 ? 'NEW WEAPON: ' + currentWeapon().name + '  +20 health' : 'Get ready... +20 health'))), 300, 218);
+    ctx.fillText(round % 10 === 0 ? 'The Toxic Queen is coming!' : (round % 5 === 0 ? 'The Toxic King is coming!' : (round % 2 === 1 && round > 1 ? 'NOW ENTERING: ' + currentCity().name + '!' : (round <= 4 ? 'NEW WEAPON: ' + currentWeapon().name + '  +20 health' : 'Get ready... +20 health'))), 300, 218);
     ctx.textAlign = 'left';
   }
 
