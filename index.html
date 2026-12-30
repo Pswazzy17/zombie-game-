@@ -165,6 +165,11 @@ const WEAPONS = [
   { name:'RIFLE', fireEvery:650, angles:[0], speed:11, dmg:4, color:'#40c4ff', size:6 }
 ];
 function killsNeeded() { return 8 + round * 2; }
+// more zombies: faster spawns, batches in later waves, higher cap (quota unchanged)
+function zombieCap() { return Math.min(48, 36 + (round - 1) * 2); } // Wave 1: 36 -> Wave 7+: 48
+function spawnInterval() { return Math.max(350, 1200 - (round - 1) * 120); } // Wave 1: 1200ms -> Wave 9+: 350ms
+function spawnBatch() { return round >= 7 ? 3 : (round >= 3 ? 2 : 1); } // per spawn tick
+function waveBurstSize() { return Math.min(6 + round * 2, 18); } // fresh-wave burst: Wave 2: 10 -> Wave 6+: 18
 function currentWeapon() { return WEAPONS[Math.min(round - 1, WEAPONS.length - 1)]; }
 
 function playTone(freq, endFreq, duration, type, volume) {
@@ -254,7 +259,7 @@ function resetGame() {
   lastSpawn = performance.now();
   lastDamage = 0;
   spawnCars();
-  spawnZombie();
+  for (let i = 0; i < 4; i++) spawnZombie(); // start with a pack, not one zombie
 }
 resetGame();
 
@@ -694,7 +699,7 @@ function checkWaveClear(now) {
   shopOpenedAt = now;
   shopMsg = cityChanged ? 'NOW ENTERING: ' + currentCity().name + '!' : 'Spend score - REX+MAX get upgrades too';
   if (cityChanged) { collideBuildings(player); for (const d of drops) collideBuildings(d); for (const b of barricades) collideBuildings(b); }
-  pendingWaveSize = Math.min(3 + round, 10);
+  pendingWaveSize = waveBurstSize();
   updateBest(); checkAchievements(now); checkDaily(now);
   return true;
 }
@@ -729,15 +734,14 @@ function update(now) {
   grenadeList = grenadeList.filter(g=>!g.done);
 
   if (pendingWaveSize > 0 && now >= waveBreakUntil) {
-    if (round % 5 === 0) { spawnBoss(); for (let i = 0; i < 3; i++) spawnZombie(); } else { for (let i = 0; i < pendingWaveSize; i++) spawnZombie(); }
+    if (round % 5 === 0) { spawnBoss(); for (let i = 0; i < Math.min(8, 3 + round); i++) spawnZombie(); } else { for (let i = 0; i < pendingWaveSize; i++) spawnZombie(); }
     pendingWaveSize = 0;
     lastSpawn = now;
     soundWave();
   }
 
-  const spawnEvery = Math.max(700, 2000 - (round - 1) * 200);
-  if (pendingWaveSize === 0 && zombies.length < 30 && now - lastSpawn > spawnEvery) {
-    spawnZombie();
+  if (pendingWaveSize === 0 && zombies.length < zombieCap() && now - lastSpawn > spawnInterval()) {
+    for (let i = 0; i < spawnBatch() && zombies.length < zombieCap(); i++) spawnZombie();
     lastSpawn = now;
   }
 
@@ -775,14 +779,14 @@ function update(now) {
     let spd = z.speed * nightBoost;
     if (inSafeZone(z.x,z.y)) spd *= 0.35; // safe house slows zombies
     if (z.queen){
-      if (now >= (z.nextMinion||0) && zombies.length < 22){ z.nextMinion = now + 6000; for (let i=0;i<2 && zombies.length<22;i++) spawnZombie(); toastText='QUEEN CALLS MINIONS!'; toastUntil=now+1800; }
+      if (now >= (z.nextMinion||0) && zombies.length < 36){ z.nextMinion = now + 6000; for (let i=0;i<3 && zombies.length<36;i++) spawnZombie(); toastText='QUEEN CALLS MINIONS!'; toastUntil=now+1800; }
       if (d < 420 && now >= (z.nextSpit||0)){ z.nextSpit = now + 3000;
         for (const off of [-0.25,0,0.25]){ const a=Math.atan2(dy,dx)+off; goo.push({x:z.x+Math.cos(a)*50,y:z.y+Math.sin(a)*50,vx:Math.cos(a)*3.2,vy:Math.sin(a)*3.2,r:8,dmg:14,until:now+3000}); }
         soundSpit(); }
     }
     if (z.type==='screamer' && now >= (z.nextScream||0)){
       z.nextScream = now + 5000;
-      if (zombies.length < 25){ for(let i=0;i<2 && zombies.length<25;i++) spawnZombie(); toastText='SCREAMER CALLED ZOMBIES!'; toastUntil=now+1800; playTone(1200,1800,0.35,'sawtooth',0.09); }
+      if (zombies.length < 42){ for(let i=0;i<3 && zombies.length<42;i++) spawnZombie(); toastText='SCREAMER CALLED ZOMBIES!'; toastUntil=now+1800; playTone(1200,1800,0.35,'sawtooth',0.09); }
     }
     if (z.type==='exploder'){
       if (d < 75 && !z.fuseUntil){ z.fuseUntil = now + 600; playTone(1000,1000,0.1,'square',0.1); }
