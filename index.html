@@ -259,7 +259,7 @@ function resetGame() {
 resetGame();
 
 
-function unlockedHalf() { return 550 + Math.floor((round - 1) / 2) * 450; }
+// open map: no boundary - endless town in every direction
 function buildingAt(bx, by) {
   const h = Math.abs((bx * 73856093) ^ (by * 19349663) ^ (cityIndexForWave(round) * 2654435761)) % 100;
   const forcedSafe = ((bx % 3) + 3) % 3 === 0 && ((by % 3) + 3) % 3 === 0;
@@ -342,9 +342,6 @@ function spawnZombie() {
     sx = player.x + Math.cos(a) * 460;
     sy = player.y + Math.sin(a) * 460;
   }
-  const half = unlockedHalf() + 120;
-  sx = Math.max(-half, Math.min(half, sx));
-  sy = Math.max(-half, Math.min(half, sy));
   const roll = Math.random();
   let type = 'normal'; let cum = 0;
   const table = [['tank',4,0.12],['spitter',5,0.12],['exploder',6,0.10],['screamer',7,0.08],['armored',8,0.10],['runner',3,0.20]];
@@ -369,10 +366,9 @@ function spawnBoss() {
   const a = Math.random() * Math.PI * 2;
   const queen = round % 10 === 0;
   const hp = queen ? 80 + round * 12 : 50 + round * 10;
-  const half = unlockedHalf() + 120;
   const boss = {
-    x: Math.max(-half, Math.min(half, player.x + Math.cos(a) * 480)),
-    y: Math.max(-half, Math.min(half, player.y + Math.sin(a) * 480)), r: queen ? 48 : 44,
+    x: player.x + Math.cos(a) * 480,
+    y: player.y + Math.sin(a) * 480, r: queen ? 48 : 44,
     hp: hp, maxHp: hp, boss: true, queen: queen, type: queen ? 'queen' : 'king',
     nextMinion: performance.now() + 6000, nextSpit: performance.now() + 2500,
     speed: queen ? 0.38 : 0.42 + round * 0.02,
@@ -440,7 +436,6 @@ function buildBarricade(now){
   if (score<5){ toastText='NEED 5 SCORE TO BUILD'; toastUntil=now+1500; return false; }
   score-=5;
   const b={x:player.x+Math.cos(aimAngle)*58,y:player.y+Math.sin(aimAngle)*58,r:24,hp:70,maxHp:70};
-  const bh = unlockedHalf(); b.x = Math.max(-bh, Math.min(bh, b.x)); b.y = Math.max(-bh, Math.min(bh, b.y));
   collideBuildings(b); barricades.push(b);
   toastText='BARRICADE BUILT -5'; toastUntil=now+1500; soundPickup();
   return true;
@@ -564,22 +559,16 @@ function hasLineOfSight(x1, y1, x2, y2) {
 function updateTeammates(now, dt) {
   for (const t of teammates) {
     const slot = teammateSlot(t);
-    const slotHalf = unlockedHalf();
-    slot.x = Math.max(-slotHalf, Math.min(slotHalf, slot.x));
-    slot.y = Math.max(-slotHalf, Math.min(slotHalf, slot.y));
     collideBuildings({ r: 16, get x() { return slot.x; }, set x(v) { slot.x = v; }, get y() { return slot.y; }, set y(v) { slot.y = v; } });
-    slot.x = Math.max(-slotHalf, Math.min(slotHalf, slot.x));
-    slot.y = Math.max(-slotHalf, Math.min(slotHalf, slot.y));
     if (pointInBuilding(slot.x, slot.y)) { slot.x = player.x; slot.y = player.y; } // formation spot inside a wall: stand with player
     // detour around buildings via a corner graph when the direct path is blocked
     let dest = slot;
     if (!hasLineOfSight(t.x, t.y, slot.x, slot.y)) {
-      const half0 = unlockedHalf();
       const nodes = [{ x: t.x, y: t.y }];
       for (const b of nearbyBuildings(t.x, t.y, 520)) {
         for (const [cx, cy] of [[b.x - 26, b.y - 26], [b.x + b.w + 26, b.y - 26],
                                 [b.x - 26, b.y + b.h + 26], [b.x + b.w + 26, b.y + b.h + 26]]) {
-          if (Math.abs(cx) <= half0 - 4 && Math.abs(cy) <= half0 - 4) nodes.push({ x: cx, y: cy });
+          nodes.push({ x: cx, y: cy });
         }
       }
       nodes.push(slot);
@@ -627,10 +616,7 @@ function updateTeammates(now, dt) {
       t.x += dx / dd * spd * dt; t.y += dy / dd * spd * dt;
       collideBuildings(t);
     }
-    const half = unlockedHalf();
-    t.x = Math.max(-half, Math.min(half, t.x));
-    t.y = Math.max(-half, Math.min(half, t.y));
-    collideBuildings(t); // after clamp, so the fence can't push them back inside a building
+    collideBuildings(t);
     // auto-shoot nearest zombie in range; bullets use normal kill path (score + quota)
     let near = null, nd = 420;
     for (const z of zombies) { if (z.dead) continue; const zd = Math.hypot(z.x - t.x, z.y - t.y); if (zd < nd) { nd = zd; near = z; } }
@@ -731,10 +717,6 @@ function update(now) {
   if (now < dashUntil){ player.x += dashDirX * 9 * dt; player.y += dashDirY * 9 * dt; }
   collideBuildings(player);
   if (inSafeZone(player.x, player.y) && health < maxHealth) health = Math.min(maxHealth, health + 0.06 * dt);
-  const half = unlockedHalf();
-  player.x = Math.max(-half, Math.min(half, player.x));
-  player.y = Math.max(-half, Math.min(half, player.y));
-  collideBuildings(player); // after clamp, so the fence can't push the player inside a building
   camX = player.x - 300;
   camY = player.y - 200;
   if (!cars.some(c => !c.dead && Math.hypot(c.x-player.x,c.y-player.y) < 1000)) spawnCars(); // new area gets its own cars
@@ -961,16 +943,7 @@ function drawBackground() {
     ctx.fillStyle = darkness() > 0.15 ? '#ffe082' : '#90a4ae';
     ctx.beginPath(); ctx.arc(x - 55, y - 55, 2.5, 0, Math.PI * 2); ctx.fill();
   }
-  // unlocked area fence
-  const half = unlockedHalf();
-  ctx.strokeStyle = '#ffea00';
-  ctx.lineWidth = 4;
-  ctx.setLineDash([16, 10]);
-  ctx.strokeRect(-half, -half, half * 2, half * 2);
-  ctx.setLineDash([]);
-  ctx.fillStyle = 'rgba(255,234,0,0.9)';
-  ctx.font = 'bold 15px Arial';
-  ctx.fillText('NEW CITY EVERY 2 WAVES', -half + 12, -half + 24);
+  // open map: no boundary drawn
   const sb = safeHouseNear(player.x, player.y);
   if (sb){ ctx.strokeStyle='rgba(0,230,118,0.55)'; ctx.lineWidth=3; ctx.setLineDash([10,8]);
     ctx.beginPath(); ctx.arc(sb.x+sb.w/2, sb.y+sb.h/2, 270, 0, Math.PI*2); ctx.stroke(); ctx.setLineDash([]); }
@@ -1279,9 +1252,6 @@ function draw(now) {
   const mmScale = mm.w / 2 / 800; // 800 world units each way
   const mmX = wx => Math.max(mm.x + 2, Math.min(mm.x + mm.w - 2, mm.x + mm.w / 2 + (wx - player.x) * mmScale));
   const mmY = wy => Math.max(mm.y + 2, Math.min(mm.y + mm.h - 2, mm.y + mm.h / 2 + (wy - player.y) * mmScale));
-  const fHalf = unlockedHalf();
-  if (fHalf <= 850) { ctx.strokeStyle = 'rgba(255,234,0,0.8)';
-    ctx.strokeRect(mmX(-fHalf), mmY(-fHalf), Math.max(2, (mmX(fHalf) - mmX(-fHalf))), Math.max(2, (mmY(fHalf) - mmY(-fHalf)))); }
   ctx.fillStyle = 'rgba(144,164,174,0.8)';
   for (const b of nearbyBuildings(player.x, player.y, 800)) ctx.fillRect(mmX(b.x), mmY(b.y), Math.max(2, b.w * mmScale), Math.max(2, b.h * mmScale));
   for (const z of zombies) {
