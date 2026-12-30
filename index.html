@@ -209,6 +209,7 @@ function effectiveFireEvery(weapon, now, rapid, holder) {
   return base * (rapid ? 0.45 : 1);
 }
 function killsNeeded() { return 8 + round * 2; }
+function isBossWave() { return round % 5 === 0; } // boss wave = ONLY the boss, whole wave
 // more zombies: faster spawns, batches in later waves, higher cap (quota unchanged)
 function zombieCap() { return Math.min(48, 36 + (round - 1) * 2); } // Wave 1: 36 -> Wave 7+: 48
 function spawnInterval() { return Math.max(350, 1200 - (round - 1) * 120); } // Wave 1: 1200ms -> Wave 9+: 350ms
@@ -813,7 +814,12 @@ function drawTeammate(t, now) {
   ctx.textAlign = 'left';
 }
 function checkWaveClear(now) {
-  if (gameOver || shopOpen || downed || roundKills < killsNeeded()) return false;
+  if (gameOver || shopOpen || downed) return false;
+  if (isBossWave()) {
+    if (pendingWaveSize > 0) return false; // boss has not spawned yet
+    if (zombies.some(z => z.boss && !z.dead)) return false;
+    // boss is down: wave complete, no kill quota on boss waves
+  } else if (roundKills < killsNeeded()) return false;
   if (zombies.some(z => z.boss && !z.dead)) return false;
   const prevCity = cityIndexForWave(round);
   round++;
@@ -872,13 +878,13 @@ function update(now) {
   grenadeList = grenadeList.filter(g=>!g.done);
 
   if (pendingWaveSize > 0 && now >= waveBreakUntil) {
-    if (round % 5 === 0) { spawnBoss(); for (let i = 0; i < Math.min(8, 3 + round) && zombies.length < zombieCap(); i++) spawnZombie(); } else { for (let i = 0; i < pendingWaveSize && zombies.length < zombieCap(); i++) spawnZombie(); }
+    if (isBossWave()) { spawnBoss(); } else { for (let i = 0; i < pendingWaveSize && zombies.length < zombieCap(); i++) spawnZombie(); }
     pendingWaveSize = 0;
     lastSpawn = now;
     soundWave();
   }
 
-  if (pendingWaveSize === 0 && zombies.length < zombieCap() && now - lastSpawn > spawnInterval()) {
+  if (!isBossWave() && pendingWaveSize === 0 && zombies.length < zombieCap() && now - lastSpawn > spawnInterval()) {
     for (let i = 0; i < spawnBatch() && zombies.length < zombieCap(); i++) spawnZombie();
     lastSpawn = now;
   }
@@ -919,12 +925,11 @@ function update(now) {
     let spd = z.speed * nightBoost;
     if (inSafeZone(z.x,z.y)) spd *= 0.35; // safe house slows zombies
     if (z.queen){
-      if (now >= (z.nextMinion||0) && zombies.length < 36){ z.nextMinion = now + 6000; spawnCapLimit = 36; for (let i=0;i<3 && zombies.length<36;i++) spawnZombie(); spawnCapLimit = Infinity; toastText='QUEEN CALLS MINIONS!'; toastUntil=now+1800; }
       if (d < 420 && now >= (z.nextSpit||0)){ z.nextSpit = now + 3000;
         for (const off of [-0.25,0,0.25]){ const a=Math.atan2(dy,dx)+off; goo.push({x:z.x+Math.cos(a)*50,y:z.y+Math.sin(a)*50,vx:Math.cos(a)*3.2,vy:Math.sin(a)*3.2,r:8,dmg:14,until:now+3000}); }
         soundSpit(); }
     }
-    if (z.type==='screamer' && now >= (z.nextScream||0)){
+    if (!isBossWave() && z.type==='screamer' && now >= (z.nextScream||0)){
       z.nextScream = now + 5000;
       if (zombies.length < 42){ spawnCapLimit = 42; for(let i=0;i<3 && zombies.length<42;i++) spawnZombie(); spawnCapLimit = Infinity; toastText='SCREAMER CALLED ZOMBIES!'; toastUntil=now+1800; playTone(1200,1800,0.35,'sawtooth',0.09); }
     }
@@ -1460,7 +1465,7 @@ function draw(now) {
   ctx.strokeStyle = 'rgba(255,255,255,0.25)';
   ctx.strokeRect(12, 12, 462, 58);
   ctx.fillStyle = '#ffffff';
-  const hudText = 'v1.5  ' + (underground ? 'SUBWAY TUNNEL' : currentCity().name) + (hardcore ? ' HARDCORE' : '') + '  Score: ' + score + '  Wave: ' + round + '  Kills: ' + roundKills + '/' + killsNeeded() + '  ' + currentWeapon().name + '  Best W' + activeBest().wave + '/' + activeBest().score;
+  const hudText = 'v1.5  ' + (underground ? 'SUBWAY TUNNEL' : currentCity().name) + (hardcore ? ' HARDCORE' : '') + '  Score: ' + score + '  Wave: ' + round + (isBossWave() ? '  BOSS ONLY - DEFEAT THE BOSS' : '  Kills: ' + roundKills + '/' + killsNeeded()) + '  ' + currentWeapon().name + '  Best W' + activeBest().wave + '/' + activeBest().score;
   let hudSize = 16;
   ctx.font = 'bold ' + hudSize + 'px Arial';
   while (hudSize > 9 && ctx.measureText && ctx.measureText(hudText) && ctx.measureText(hudText).width > 442) {
@@ -1491,8 +1496,8 @@ function draw(now) {
     ctx.textAlign = 'center';
     ctx.fillText(round % 5 === 0 ? 'BOSS WAVE!' : 'WAVE ' + round, 300, 190);
     ctx.fillStyle = '#ffffff';
-    let bannerSub = round % 10 === 0 ? 'The Toxic Queen is coming!'
-      : (round % 5 === 0 ? 'The Toxic King is coming!'
+    let bannerSub = round % 10 === 0 ? 'BOSS ONLY - defeat the Toxic Queen!'
+      : (round % 5 === 0 ? 'BOSS ONLY - defeat the Toxic King!'
       : (round <= 5 ? 'NEW WEAPON: ' + currentWeapon().name + ' (REX+MAX too) +20hp' : 'Get ready... +20 health'));
     if (round % 2 === 1 && round > 1) bannerSub = 'NOW ENTERING: ' + currentCity().name + '! \u2022 ' + bannerSub;
     ctx.font = (bannerSub.length > 44 ? 15 : 18) + 'px Arial';
