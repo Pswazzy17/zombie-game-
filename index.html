@@ -31,6 +31,7 @@ let downed = false, downedUntil = 0, reviveProgress = 0, reviveUsedThisWave = fa
 let runStarted = false; // hardcore can only be toggled before the run actually starts
 let subwayLootRound = 0; // tunnel loot once per wave, no enter/exit farming
 let underground = false, surfaceX = 0, surfaceY = 0;
+let subwayCooldownUntil = 0, subwayBossMsgUntil = 0; // auto enter/exit anti-bounce + boss message throttle
 let spinStart = 0; // minigun spin-up start (player)
 let spawnCapLimit = Infinity; // summon caps (screamer/queen) also bind baby packs
 let shopOpenedAt = 0, gameOverAt = 0, activePointer = null, lastFrame = 0;
@@ -45,8 +46,7 @@ const PAUSE_BTN = { x:514, y:12, w:36, h:36 };
 const GREN_BTN = { x:12, y:350, w:62, h:38 };
 const DASH_BTN = { x:82, y:350, w:62, h:38 };
 const BUILD_BTN = { x:152, y:350, w:72, h:38 };
-const SUBWAY_BTN = { x:232, y:350, w:84, h:38 };
-const HARD_BTN = { x:324, y:350, w:96, h:38 };
+const HARD_BTN = { x:232, y:350, w:96, h:38 }; // no subway button: walk in / walk out
 const SKIN_BTN = { x:424, y:40, w:76, h:30 };
 let grenades = 3, grenadeList = [], armor = 0;
 let dashUntil = 0, dashReadyAt = 0, dashDirX = 1, dashDirY = 0;
@@ -155,6 +155,8 @@ function shiftTimers(dur) {
   if (dashReadyAt > pausedAt) dashReadyAt += dur;
   if (toastUntil > pausedAt) toastUntil += dur;
   if (downedUntil > pausedAt) downedUntil += dur;
+  if (subwayCooldownUntil > pausedAt) subwayCooldownUntil += dur;
+  if (subwayBossMsgUntil > pausedAt) subwayBossMsgUntil += dur;
   if (spinStart && spinStart <= pausedAt) spinStart += dur;
   for (const t of teammates) if (t.spinStart && t.spinStart <= pausedAt) t.spinStart += dur;
 }
@@ -292,7 +294,7 @@ function resetGame() {
   gameOver = false;
   downed = false; downedUntil = 0; reviveProgress = 0; reviveUsedThisWave = false;
   runStarted = false; subwayLootRound = 0;
-  underground = false; surfaceX = 0; surfaceY = 0; spinStart = 0;
+  underground = false; surfaceX = 0; surfaceY = 0; spinStart = 0; subwayCooldownUntil = 0; subwayBossMsgUntil = 0;
   shopOpen = false;
   damageBonus = 0;
   shopMsg = '';
@@ -346,8 +348,8 @@ function toggleSubway(now) {
       toastText = e ? 'SUBWAY ' + Math.round(Math.hypot(e.x - player.x, e.y - player.y)) + 'm - FOLLOW THE S ON MAP' : 'NO SUBWAY NEARBY';
       toastUntil = now + 2000; return false;
     }
-    surfaceX = e.x; surfaceY = e.y; underground = true;
-    player.x = 0; player.y = 0; target = null; activePointer = null;
+    surfaceX = e.x; surfaceY = e.y; underground = true; subwayCooldownUntil = now + 1800; subwayBossMsgUntil = 0;
+    player.x = 0; player.y = 0; // keep drag target: walk-in should not stop your movement
     zombies = []; bullets = []; goo = []; grenadeList = [];
     for (const t of teammates) { const sp = teammateSlot(t); t.x = sp.x; t.y = sp.y; }
     if (round !== subwayLootRound) { subwayLootRound = round; makeDrop(180, -90, now + 20000, 'health'); makeDrop(-180, 90, now + 20000, Math.random() < 0.5 ? 'gun' : 'rapid'); }
@@ -359,9 +361,10 @@ function toggleSubway(now) {
     return true;
   }
   const ex = nearestTunnelExitX(player.x);
-  if (Math.hypot(ex - player.x, player.y) > 90) { toastText = 'EXIT STAIRS AT THE S SIGN'; toastUntil = now + 2000; return false; }
-  underground = false;
-  player.x = surfaceX; player.y = surfaceY + 60; target = null; activePointer = null;
+  const atStairs = Math.abs(player.x - ex) <= 60 && player.y <= -95; // walk-out zone at the stairs
+  if (!atStairs && Math.hypot(ex - player.x, player.y) > 90) { toastText = 'WALK TO THE S EXIT STAIRS'; toastUntil = now + 2000; return false; }
+  underground = false; subwayCooldownUntil = now + 1800; subwayBossMsgUntil = 0;
+  player.x = surfaceX; player.y = surfaceY + 78; // clear of the walk-in ring, keep drag target
   zombies = []; bullets = []; goo = []; grenadeList = [];
   collideBuildings(player);
   for (const t of teammates) { const sp = teammateSlot(t); t.x = sp.x; t.y = sp.y; collideBuildings(t); }
@@ -371,6 +374,23 @@ function toggleSubway(now) {
   lastSpawn = now;
   toastText = 'BACK ON THE STREET'; toastUntil = now + 2000; soundWave();
   return true;
+}
+// effortless subway: walk into the S ring to enter, walk to the S stairs to exit
+function checkSubwayAuto(now) {
+  if (gameOver || shopOpen || paused || downed || now < subwayCooldownUntil) return false;
+  let inZone = false;
+  if (!underground) {
+    const e = nearestSubwayEntrance(player.x, player.y);
+    inZone = !!(e && Math.hypot(e.x - player.x, e.y - player.y) <= 62);
+  } else {
+    inZone = Math.abs(player.x - nearestTunnelExitX(player.x)) <= 60 && player.y <= -95;
+  }
+  if (!inZone) return false;
+  if (zombies.some(z => z.boss && !z.dead)) {
+    if (now >= subwayBossMsgUntil) { toastText = 'CANNOT LEAVE - BOSS FIGHT!'; toastUntil = now + 2000; subwayBossMsgUntil = now + 2500; }
+    return false;
+  }
+  return toggleSubway(now);
 }
 function safeHouseNear(x,y){
   let bestB=null,bd=1e18;
@@ -583,7 +603,6 @@ canvas.addEventListener('pointerdown', e => {
   if (inBtn(pos, GREN_BTN)) { throwGrenade(performance.now()); return; }
   if (inBtn(pos, DASH_BTN)) { doDash(performance.now()); return; }
   if (inBtn(pos, BUILD_BTN)) { buildBarricade(performance.now()); return; }
-  if (inBtn(pos, SUBWAY_BTN)) { toggleSubway(performance.now()); return; }
   if (inBtn(pos, HARD_BTN)) { toggleHardcore(performance.now()); return; }
   if (paused) return;
   if (activePointer !== null && e.pointerId !== undefined && e.pointerId !== activePointer) return;
@@ -865,6 +884,7 @@ function update(now) {
   }
   if (!downed && now < dashUntil){ player.x += dashDirX * 9 * dt; player.y += dashDirY * 9 * dt; }
   collideBuildings(player);
+  checkSubwayAuto(now); // walk in / walk out, no button tap
   if (!downed && inSafeZone(player.x, player.y) && health < maxHealth) health = Math.min(maxHealth, health + 0.06 * dt);
   camX = player.x - 300;
   camY = player.y - 200;
@@ -1068,8 +1088,10 @@ function drawTunnel() {
   for (let x = ex0 - 960; x < camX + 1000; x += 960) {
     ctx.fillStyle = '#102027'; ctx.fillRect(x - 42, -185, 84, 62);
     ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 3; ctx.strokeRect(x - 42, -185, 84, 62);
+    ctx.strokeStyle = 'rgba(0,229,255,0.8)'; ctx.lineWidth = 3; ctx.setLineDash([8,6]);
+    ctx.strokeRect(x - 60, -165, 120, 70); ctx.setLineDash([]); // walk-out zone
     ctx.fillStyle = '#00e5ff'; ctx.font = 'bold 20px Arial'; ctx.textAlign = 'center';
-    ctx.fillText('S EXIT', x, -146); ctx.textAlign = 'left';
+    ctx.fillText('S EXIT - WALK OUT', x, -146); ctx.textAlign = 'left';
     ctx.fillStyle = '#455a64';
     for (let i = 0; i < 4; i++) ctx.fillRect(x - 34 + i * 4, -128 + i * 9, 68 - i * 8, 7);
   }
@@ -1119,12 +1141,14 @@ function drawBackground() {
   }
   // subway entrances: stairs + S sign at street corners
   for (const e of nearbySubwayEntrances(camX + 300, camY + 200, 560)) {
+    ctx.strokeStyle = 'rgba(0,229,255,0.85)'; ctx.lineWidth = 3; ctx.setLineDash([10,8]);
+    ctx.beginPath(); ctx.arc(e.x, e.y, 62, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]); // walk-in ring
     ctx.fillStyle = '#102027'; ctx.fillRect(e.x - 42, e.y - 30, 84, 60);
     ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 3; ctx.strokeRect(e.x - 42, e.y - 30, 84, 60);
     ctx.fillStyle = '#455a64';
     for (let i = 0; i < 4; i++) ctx.fillRect(e.x - 34 + i * 4, e.y - 22 + i * 11, 68 - i * 8, 8);
     ctx.fillStyle = '#00e5ff'; ctx.font = 'bold 18px Arial'; ctx.textAlign = 'center';
-    ctx.fillText('S SUBWAY', e.x, e.y - 40); ctx.textAlign = 'left';
+    ctx.fillText('S SUBWAY - WALK IN', e.x, e.y - 72); ctx.textAlign = 'left';
   }
   // open map: no boundary drawn
   const sb = safeHouseNear(player.x, player.y);
@@ -1479,7 +1503,7 @@ function draw(now) {
   ctx.fillRect(22, 48, 335 * Math.max(0, Math.min(maxHealth, health)) / maxHealth, 12);
   ctx.fillStyle='rgba(0,0,0,0.45)'; ctx.fillRect(12,74,462,20);
   ctx.fillStyle= dailyDone ? '#00e676' : '#ffee58'; ctx.font='bold 11px Arial';
-  ctx.fillText('DAILY: '+daily.label+' '+Math.min(dailyProgress(),daily.target)+'/'+daily.target+(dailyDone?' DONE':'')+'  ARMOR '+armor+'  GREN '+grenades+(hardcore?'  HARDCORE 2x NO REVIVE':('  REVIVE '+(reviveUsedThisWave?'USED':'READY')))+(underground?'  TUNNEL':'  S=SUBWAY'), 18, 88);
+  ctx.fillText('DAILY: '+daily.label+' '+Math.min(dailyProgress(),daily.target)+'/'+daily.target+(dailyDone?' DONE':'')+'  ARMOR '+armor+'  GREN '+grenades+(hardcore?'  HARDCORE 2x NO REVIVE':('  REVIVE '+(reviveUsedThisWave?'USED':'READY')))+(underground?'  EXIT AT S STAIRS':'  S: WALK IN'), 18, 88);
 
   const bossNow = zombies.find(z => z.boss);
   if (bossNow && !gameOver) {
@@ -1605,10 +1629,9 @@ function draw(now) {
     ctx.textAlign = 'left';
   }
 
-  const subwayLabel = underground ? 'EXIT S' : (() => { const e = nearestSubwayEntrance(player.x, player.y); return (e && Math.hypot(e.x-player.x,e.y-player.y) <= 80) ? 'ENTER S' : 'SUBWAY'; })();
   const hardLabel = hardcore ? 'HARDCORE ON' : 'HARDCORE';
   for (const [btn,label] of (shopOpen||paused||downed ? [] : (gameOver ? [[HARD_BTN,hardLabel]] :
-      [[GREN_BTN,'GREN '+grenades],[DASH_BTN, now<dashReadyAt?'DASH..':'DASH'],[BUILD_BTN,'BUILD 5'],[SUBWAY_BTN,subwayLabel],[HARD_BTN,hardLabel]]))){
+      [[GREN_BTN,'GREN '+grenades],[DASH_BTN, now<dashReadyAt?'DASH..':'DASH'],[BUILD_BTN,'BUILD 5'],[HARD_BTN,hardLabel]]))){
     ctx.fillStyle='rgba(0,0,0,0.65)'; ctx.fillRect(btn.x,btn.y,btn.w,btn.h);
     ctx.strokeStyle='rgba(255,255,255,0.45)'; ctx.lineWidth=1; ctx.strokeRect(btn.x,btn.y,btn.w,btn.h);
     ctx.fillStyle='#ffffff'; ctx.font='bold '+(label.length>9?11:13)+'px Arial'; ctx.textAlign='center';
