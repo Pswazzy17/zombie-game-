@@ -197,7 +197,7 @@ const CITIES = [
   { name:'TOXIC TOWN', ground:'#1b2a1e', street:'#263238', houses:['#5d4037','#6d4c41','#546e7a','#795548'], roof:'#8d2f2f', store:['#37474f','#00838f'], tint:'rgba(118,255,3,0.05)', rain:1, fog:1, rainColor:'rgba(174,194,224,0.45)',
     labels:{house:'HOUSE',store:'STORE',hospital:'HOSPITAL',police:'POLICE',gas:'GAS',safe:'SAFE HOUSE'} },
   { name:'NEON CITY', ground:'#12082b', street:'#1d1440', houses:['#311b92','#4527a0','#006064','#880e4f'], roof:'#00e5ff', store:['#1a237e','#d500f9'], tint:'rgba(213,0,249,0.06)', rain:0.7, fog:0.7, rainColor:'rgba(255,128,171,0.45)',
-    labels:{house:'APTS',store:'ARCADE',hospital:'CLINIC',police:'PRECINCT',gas:'CHARGE',safe:'SAFE HOUSE'} },
+    label:'#102027', labels:{house:'APTS',store:'ARCADE',hospital:'CLINIC',police:'PRECINCT',gas:'CHARGE',safe:'SAFE HOUSE'} },
   { name:'DESERT TOWN', ground:'#8a6d3b', street:'#5d4a2f', houses:['#a1887f','#bcaaa4','#8d6e63','#d7ccc8'], roof:'#bf360c', store:['#6d4c41','#ef6c00'], tint:'rgba(255,145,0,0.07)', rain:0.1, fog:0.4, rainColor:'rgba(255,224,178,0.35)',
     labels:{house:'ADOBE',store:'MARKET',hospital:'CLINIC',police:'SHERIFF',gas:'FUEL',safe:'SAFE HOUSE'} },
   { name:'SNOW CITY', ground:'#b0bec5', street:'#607d8b', houses:['#eceff1','#cfd8dc','#90a4ae','#b3e5fc'], roof:'#1565c0', store:['#37474f','#29b6f6'], tint:'rgba(179,229,252,0.10)', rain:0.5, fog:0.8, rainColor:'rgba(255,255,255,0.7)',
@@ -530,6 +530,8 @@ function buyItem(item, now) {
   else if (item.id === 'rapid') { rapidUntil = Math.max(rapidUntil, shopOpen && shopOpenedAt ? shopOpenedAt : now) + 20000; shopMsg = 'RAPID FIRE for 20s!'; }
   else if (item.id === 'armor') { armor++; shopMsg = 'ARMOR UP! -' + (armor*15) + '% damage'; }
   else if (item.id === 'grenade') { grenades += 3; shopMsg = 'GRENADES: ' + grenades; }
+  if (['heal','shield','damage','speed','maxhp','rapid','armor'].includes(item.id)) shopMsg += ' REX+MAX too!';
+  if (item.id === 'heal' || item.id === 'maxhp') for (const t of teammates) burst(t.x, t.y, '#00e676', 10);
   soundPickup();
 }
 function nearestZombie() {
@@ -554,29 +556,96 @@ function teammateSlot(t) {
   const c = Math.cos(aimAngle), sn = Math.sin(aimAngle);
   return { x: player.x + t.slotX * c - t.slotY * sn, y: player.y + t.slotX * sn + t.slotY * c };
 }
+function hasLineOfSight(x1, y1, x2, y2) {
+  const d = Math.hypot(x2 - x1, y2 - y1), steps = Math.max(1, Math.floor(d / 20));
+  for (let i = 1; i < steps; i++) if (pointInBuilding(x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps)) return false;
+  return true;
+}
 function updateTeammates(now, dt) {
   for (const t of teammates) {
     const slot = teammateSlot(t);
-    const dx = slot.x - t.x, dy = slot.y - t.y;
-    const d = Math.hypot(dx, dy);
+    const slotHalf = unlockedHalf();
+    slot.x = Math.max(-slotHalf, Math.min(slotHalf, slot.x));
+    slot.y = Math.max(-slotHalf, Math.min(slotHalf, slot.y));
+    collideBuildings({ r: 16, get x() { return slot.x; }, set x(v) { slot.x = v; }, get y() { return slot.y; }, set y(v) { slot.y = v; } });
+    slot.x = Math.max(-slotHalf, Math.min(slotHalf, slot.x));
+    slot.y = Math.max(-slotHalf, Math.min(slotHalf, slot.y));
+    if (pointInBuilding(slot.x, slot.y)) { slot.x = player.x; slot.y = player.y; } // formation spot inside a wall: stand with player
+    // detour around buildings via a corner graph when the direct path is blocked
+    let dest = slot;
+    if (!hasLineOfSight(t.x, t.y, slot.x, slot.y)) {
+      const half0 = unlockedHalf();
+      const nodes = [{ x: t.x, y: t.y }];
+      for (const b of nearbyBuildings(t.x, t.y, 520)) {
+        for (const [cx, cy] of [[b.x - 26, b.y - 26], [b.x + b.w + 26, b.y - 26],
+                                [b.x - 26, b.y + b.h + 26], [b.x + b.w + 26, b.y + b.h + 26]]) {
+          if (Math.abs(cx) <= half0 - 4 && Math.abs(cy) <= half0 - 4) nodes.push({ x: cx, y: cy });
+        }
+      }
+      nodes.push(slot);
+      const rects = nearbyBuildings(t.x, t.y, 620);
+      const segClear = (a, b2) => {
+        for (const r of rects) {
+          const ex = 14, x0 = r.x - ex, x1 = r.x + r.w + ex, y0 = r.y - ex, y1 = r.y + r.h + ex;
+          let tmin = 0, tmax = 1; const dxs = b2.x - a.x, dys = b2.y - a.y; let hit = true;
+          for (const [p0, q] of [[-dxs, a.x - x0], [dxs, x1 - a.x], [-dys, a.y - y0], [dys, y1 - a.y]]) {
+            if (p0 === 0) { if (q < 0) { hit = false; break; } }
+            else { const tt = q / p0; if (p0 < 0) { if (tt > tmax) { hit = false; break; } if (tt > tmin) tmin = tt; }
+                   else { if (tt < tmin) { hit = false; break; } if (tt < tmax) tmax = tt; } }
+          }
+          if (hit) return false;
+        }
+        return true;
+      };
+      const dist = nodes.map(() => Infinity), prev = nodes.map(() => -1), done = nodes.map(() => false);
+      dist[0] = 0;
+      for (let iter = 0; iter < nodes.length; iter++) {
+        let u = -1, best = Infinity;
+        for (let i = 0; i < nodes.length; i++) if (!done[i] && dist[i] < best) { best = dist[i]; u = i; }
+        if (u < 0) break;
+        done[u] = true;
+        if (u === nodes.length - 1) break;
+        for (let v = 0; v < nodes.length; v++) {
+          if (done[v] || v === u) continue;
+          const w = Math.hypot(nodes[v].x - nodes[u].x, nodes[v].y - nodes[u].y);
+          if (dist[u] + w < dist[v] && segClear(nodes[u], nodes[v])) { dist[v] = dist[u] + w; prev[v] = u; }
+        }
+      }
+      if (prev[nodes.length - 1] >= 0) {
+        let cur = nodes.length - 1;
+        while (prev[cur] > 0) cur = prev[cur];
+        dest = nodes[cur];
+      }
+    }
+    const dx = dest.x - t.x, dy = dest.y - t.y;
+    const d = Math.hypot(slot.x - t.x, slot.y - t.y);
+    const dd = Math.hypot(dx, dy) || 1;
     if (d > 420) { t.x = slot.x; t.y = slot.y; } // catch-up teleport if left far behind
     else if (d > 4) {
-      const spd = Math.min(6, 3.4 + d / 60); // hustle when behind, stroll in formation
-      t.x += dx / d * spd * dt; t.y += dy / d * spd * dt;
+      // same SPEED UP / speed power-up level-ups as the player
+      const spd = Math.min(8, Math.min(6, 3.4 + d / 60) * (player.speed / 3) * (now < speedUntil ? 1.6 : 1));
+      t.x += dx / dd * spd * dt; t.y += dy / dd * spd * dt;
+      collideBuildings(t);
     }
-    collideBuildings(t);
     const half = unlockedHalf();
     t.x = Math.max(-half, Math.min(half, t.x));
     t.y = Math.max(-half, Math.min(half, t.y));
+    collideBuildings(t); // after clamp, so the fence can't push them back inside a building
     // auto-shoot nearest zombie in range; bullets use normal kill path (score + quota)
     let near = null, nd = 420;
     for (const z of zombies) { if (z.dead) continue; const zd = Math.hypot(z.x - t.x, z.y - t.y); if (zd < nd) { nd = zd; near = z; } }
     if (near) {
       t.aim = Math.atan2(near.y - t.y, near.x - t.x);
-      if (now - t.lastShot > 600) {
+      // same level-ups as the player: wave weapon unlock, DAMAGE+, gun Lv, RAPID
+      const tw = currentWeapon();
+      if (now - t.lastShot > tw.fireEvery * (now < rapidUntil ? 0.45 : 1) && hasLineOfSight(t.x, t.y, near.x, near.y)) {
         t.lastShot = now;
-        bullets.push({ x: t.x + Math.cos(t.aim) * 24, y: t.y + Math.sin(t.aim) * 24,
-          vx: Math.cos(t.aim) * 8, vy: Math.sin(t.aim) * 8, dmg: 1, color: t.light, size: 3, teammate: true });
+        for (const off of tw.angles) {
+          const a = t.aim + off;
+          bullets.push({ x: t.x + Math.cos(a) * 24, y: t.y + Math.sin(a) * 24,
+            vx: Math.cos(a) * tw.speed, vy: Math.sin(a) * tw.speed,
+            dmg: tw.dmg + damageBonus + (weaponLevel >= 5 ? 1 : 0), color: t.light, size: tw.size, teammate: true });
+        }
         playTone(660, 220, 0.06, 'square', 0.02);
       }
     } else t.aim = aimAngle;
@@ -596,6 +665,7 @@ function drawTeammate(t, now) {
   ctx.fillStyle = t.color; ctx.beginPath(); ctx.arc(0, 0, 16, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = t.light; ctx.beginPath(); ctx.arc(2, 0, 12, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#263238'; ctx.fillRect(-3, -9, 10, 18);
+  ctx.fillStyle = '#cfd8dc'; for (let i = 0; i < armor; i++) ctx.fillRect(-6 + i * 5, -12, 4, 24); // armor plates
   ctx.strokeStyle = t.color; ctx.lineWidth = 6;
   ctx.beginPath(); ctx.moveTo(5, -10); ctx.lineTo(17, -4); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(5, 10); ctx.lineTo(22, 3); ctx.stroke();
@@ -609,8 +679,11 @@ function drawTeammate(t, now) {
   ctx.fillStyle = t.color; ctx.beginPath(); ctx.arc(4, 0, 9.5, Math.PI * 0.6, Math.PI * 1.4); ctx.fill();
   ctx.fillRect(9, -7, 7, 14);
   ctx.restore();
-  ctx.fillStyle = '#ffffff'; ctx.font = 'bold 11px Arial'; ctx.textAlign = 'center';
-  ctx.fillText(t.name, t.x, t.y - 24);
+  if (now < shieldUntil) { ctx.strokeStyle = 'rgba(179,136,255,0.9)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(t.x, t.y, 28 + Math.sin(now / 120) * 3, 0, Math.PI * 2); ctx.stroke(); }
+  ctx.font = 'bold 11px Arial'; ctx.textAlign = 'center';
+  ctx.strokeStyle='rgba(0,0,0,0.8)'; ctx.lineWidth=3; ctx.strokeText(t.name, t.x, t.y - 24);
+  ctx.fillStyle = '#ffffff'; ctx.fillText(t.name, t.x, t.y - 24);
   ctx.textAlign = 'left';
 }
 function checkWaveClear(now) {
@@ -633,8 +706,8 @@ function checkWaveClear(now) {
   activePointer = null;
   shopOpen = true;
   shopOpenedAt = now;
-  shopMsg = cityChanged ? 'NOW ENTERING: ' + currentCity().name + '!' : 'Spend your score, then tap NEXT WAVE';
-  if (cityChanged) { collideBuildings(player); for (const d of drops) collideBuildings(d); }
+  shopMsg = cityChanged ? 'NOW ENTERING: ' + currentCity().name + '!' : 'Spend score - REX+MAX get upgrades too';
+  if (cityChanged) { collideBuildings(player); for (const d of drops) collideBuildings(d); for (const b of barricades) collideBuildings(b); }
   pendingWaveSize = Math.min(3 + round, 10);
   updateBest(); checkAchievements(now); checkDaily(now);
   return true;
@@ -661,6 +734,7 @@ function update(now) {
   const half = unlockedHalf();
   player.x = Math.max(-half, Math.min(half, player.x));
   player.y = Math.max(-half, Math.min(half, player.y));
+  collideBuildings(player); // after clamp, so the fence can't push the player inside a building
   camX = player.x - 300;
   camY = player.y - 200;
   if (!cars.some(c => !c.dead && Math.hypot(c.x-player.x,c.y-player.y) < 1000)) spawnCars(); // new area gets its own cars
@@ -790,7 +864,7 @@ function update(now) {
     if (shopOpen || gameOver) break;
     if (pointInBuilding(b.x, b.y)) { b.dead = true; continue; }
     let hitCar = false;
-    for (const c of cars) if (!c.dead && Math.hypot(b.x-c.x,b.y-c.y) < c.r){
+    for (const c of cars) if (!b.teammate && !c.dead && Math.hypot(b.x-c.x,b.y-c.y) < c.r){
       b.dead = true; hitCar = true; c.hp -= (b.dmg||1); burst(c.x,c.y,'#ffb300',4); soundHit();
       if (c.hp<=0) explodeCar(c, now);
       break;
@@ -873,7 +947,7 @@ function drawBackground() {
     ctx.fillRect(b.x + b.w/2 - 14, b.y + b.h - 34, 28, 34);
     if (b.type === 'hospital') { ctx.fillStyle = '#d50000'; ctx.fillRect(b.x + b.w/2 - 5, b.y + 16, 10, 30); ctx.fillRect(b.x + b.w/2 - 15, b.y + 26, 30, 10); }
     if (b.type === 'gas') { ctx.fillStyle = '#ff9100'; ctx.fillRect(b.x - 8, b.y + b.h - 6, b.w + 16, 12); }
-    ctx.fillStyle = b.type === 'hospital' ? '#d50000' : '#ffffff';
+    ctx.fillStyle = b.type === 'hospital' ? '#d50000' : (city.label || '#ffffff');
     ctx.font = 'bold ' + (bStyle[2].length > 6 ? 14 : 17) + 'px Arial';
     ctx.textAlign = 'center';
     ctx.fillText(bStyle[2], b.x + b.w/2, b.y + b.h/2 + 6);
@@ -969,8 +1043,9 @@ function drawZombie(z) {
   const zlabel = z.queen?'TOXIC QUEEN':({tank:'TANK',spitter:'SPITTER',exploder:'EXPLODER',screamer:'SCREAMER',armored:'ARMORED'}[z.type]);
   if (zlabel && !z.boss || z.queen) {
     ctx.save(); ctx.rotate(-angle);
-    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 11px Arial'; ctx.textAlign = 'center';
-    ctx.fillText(zlabel, 0, z.queen?-40:-26); ctx.textAlign = 'left';
+    ctx.font = 'bold 11px Arial'; ctx.textAlign = 'center';
+    ctx.strokeStyle='rgba(0,0,0,0.8)'; ctx.lineWidth=3; ctx.strokeText(zlabel, 0, z.queen?-40:-26);
+    ctx.fillStyle = '#ffffff'; ctx.fillText(zlabel, 0, z.queen?-40:-26); ctx.textAlign = 'left';
     ctx.restore();
   }
   if (z.boss) {
@@ -1205,8 +1280,8 @@ function draw(now) {
   const mmX = wx => Math.max(mm.x + 2, Math.min(mm.x + mm.w - 2, mm.x + mm.w / 2 + (wx - player.x) * mmScale));
   const mmY = wy => Math.max(mm.y + 2, Math.min(mm.y + mm.h - 2, mm.y + mm.h / 2 + (wy - player.y) * mmScale));
   const fHalf = unlockedHalf();
-  ctx.strokeStyle = 'rgba(255,234,0,0.8)';
-  ctx.strokeRect(mmX(-fHalf), mmY(-fHalf), Math.max(2, (mmX(fHalf) - mmX(-fHalf))), Math.max(2, (mmY(fHalf) - mmY(-fHalf))));
+  if (fHalf <= 850) { ctx.strokeStyle = 'rgba(255,234,0,0.8)';
+    ctx.strokeRect(mmX(-fHalf), mmY(-fHalf), Math.max(2, (mmX(fHalf) - mmX(-fHalf))), Math.max(2, (mmY(fHalf) - mmY(-fHalf)))); }
   ctx.fillStyle = 'rgba(144,164,174,0.8)';
   for (const b of nearbyBuildings(player.x, player.y, 800)) ctx.fillRect(mmX(b.x), mmY(b.y), Math.max(2, b.w * mmScale), Math.max(2, b.h * mmScale));
   for (const z of zombies) {
@@ -1227,7 +1302,11 @@ function draw(now) {
   ctx.strokeRect(12, 12, 462, 58);
   ctx.fillStyle = '#ffffff';
   const hudText = 'v1.4  ' + currentCity().name + '  Score: ' + score + '  Wave: ' + round + '  Kills: ' + roundKills + '/' + killsNeeded() + '  ' + currentWeapon().name + '  Best W' + best.wave + '/' + best.score;
-  ctx.font = 'bold ' + (hudText.length > 58 ? 13 : (hudText.length > 50 ? 14 : 16)) + 'px Arial';
+  let hudSize = 16;
+  ctx.font = 'bold ' + hudSize + 'px Arial';
+  while (hudSize > 9 && ctx.measureText && ctx.measureText(hudText) && ctx.measureText(hudText).width > 442) {
+    hudSize--; ctx.font = 'bold ' + hudSize + 'px Arial';
+  }
   ctx.fillText(hudText, 22, 37);
 
   ctx.fillStyle = '#37474f';
@@ -1253,8 +1332,12 @@ function draw(now) {
     ctx.textAlign = 'center';
     ctx.fillText(round % 5 === 0 ? 'BOSS WAVE!' : 'WAVE ' + round, 300, 190);
     ctx.fillStyle = '#ffffff';
-    ctx.font = '18px Arial';
-    ctx.fillText(round % 10 === 0 ? 'The Toxic Queen is coming!' : (round % 5 === 0 ? 'The Toxic King is coming!' : (round % 2 === 1 && round > 1 ? 'NOW ENTERING: ' + currentCity().name + '!' : (round <= 4 ? 'NEW WEAPON: ' + currentWeapon().name + '  +20 health' : 'Get ready... +20 health'))), 300, 218);
+    let bannerSub = round % 10 === 0 ? 'The Toxic Queen is coming!'
+      : (round % 5 === 0 ? 'The Toxic King is coming!'
+      : (round <= 4 ? 'NEW WEAPON: ' + currentWeapon().name + ' (REX+MAX too) +20hp' : 'Get ready... +20 health'));
+    if (round % 2 === 1 && round > 1) bannerSub = 'NOW ENTERING: ' + currentCity().name + '! \u2022 ' + bannerSub;
+    ctx.font = (bannerSub.length > 44 ? 15 : 18) + 'px Arial';
+    ctx.fillText(bannerSub, 300, 218);
     ctx.textAlign = 'left';
   }
 
