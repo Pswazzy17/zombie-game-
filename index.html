@@ -28,6 +28,8 @@ try { const sb = JSON.parse(localStorage.getItem('zombieBestHardcore') || 'null'
 let hardcore = false;
 try { hardcore = localStorage.getItem('zombieHardcore') === 'on'; } catch (e) {}
 let downed = false, downedUntil = 0, reviveProgress = 0, reviveUsedThisWave = false;
+let runStarted = false; // hardcore can only be toggled before the run actually starts
+let subwayLootRound = 0; // tunnel loot once per wave, no enter/exit farming
 let underground = false, surfaceX = 0, surfaceY = 0;
 let spinStart = 0; // minigun spin-up start (player)
 let spawnCapLimit = Infinity; // summon caps (screamer/queen) also bind baby packs
@@ -55,8 +57,8 @@ let achievements = [];
 try { achievements = JSON.parse(localStorage.getItem('zombieAchievements') || '[]'); if (!Array.isArray(achievements)) achievements = []; } catch (e) {}
 const ACHIEVEMENTS = [
   { id:'boss1', label:'FIRST BOSS DOWN', test:()=>stats.boss>=1 },
-  { id:'wave5', label:'REACH WAVE 5', test:()=>best.wave>=5 },
-  { id:'wave10', label:'REACH WAVE 10', test:()=>best.wave>=10 },
+  { id:'wave5', label:'REACH WAVE 5', test:()=>Math.max(best.wave,bestHardcore.wave)>=5 },
+  { id:'wave10', label:'REACH WAVE 10', test:()=>Math.max(best.wave,bestHardcore.wave)>=10 },
   { id:'kills100', label:'100 TOTAL KILLS', test:()=>stats.kills>=100 },
   { id:'tank10', label:'10 TANKS DOWN', test:()=>stats.tank>=10 },
   { id:'spitter10', label:'10 SPITTERS DOWN', test:()=>stats.spitter>=10 }
@@ -104,6 +106,7 @@ function doGameOver(now){
   health=0; downed=false; gameOver=true; gameOverAt=now; target=null; activePointer=null; updateBest(); soundGameOver();
 }
 function hurtPlayer(amount, now, useGate){
+  if (!gameOver) runStarted = true;
   if (gameOver || now < shieldUntil || now < dashUntil) return false;
   if (useGate && now - lastDamage <= 500) return false;
   lastDamage = now; burst(player.x, player.y, '#ff5252', 8); soundHurt();
@@ -119,7 +122,7 @@ function hurtPlayer(amount, now, useGate){
   return true;
 }
 function toggleHardcore(now){
-  if (!(gameOver || (score === 0 && totalKills === 0 && round === 1))){ toastText='HARDCORE: SET BEFORE A RUN'; toastUntil=(now||0)+1800; return false; }
+  if (!(gameOver || (!runStarted && !downed && score === 0 && totalKills === 0 && round === 1))){ toastText='HARDCORE: SET BEFORE A RUN'; toastUntil=(now||0)+1800; return false; }
   hardcore = !hardcore;
   try { localStorage.setItem('zombieHardcore', hardcore ? 'on' : 'off'); } catch (e) {}
   toastText = hardcore ? 'HARDCORE ON: 1 LIFE, 2x SCORE' : 'HARDCORE OFF'; toastUntil = (now||0) + 2200;
@@ -152,6 +155,8 @@ function shiftTimers(dur) {
   if (dashReadyAt > pausedAt) dashReadyAt += dur;
   if (toastUntil > pausedAt) toastUntil += dur;
   if (downedUntil > pausedAt) downedUntil += dur;
+  if (spinStart && spinStart <= pausedAt) spinStart += dur;
+  for (const t of teammates) if (t.spinStart && t.spinStart <= pausedAt) t.spinStart += dur;
 }
 function togglePause(now) {
   if (gameOver) return;
@@ -199,8 +204,7 @@ const WEAPONS = [
 function effectiveFireEvery(weapon, now, rapid, holder) {
   let base = weapon.fireEvery;
   if (weapon.name === 'MINIGUN') {
-    if (!holder.spinStart) holder.spinStart = now;
-    base = (now - holder.spinStart < 800) ? 170 : 70;
+    base = (!holder.spinStart || now - holder.spinStart < 800) ? 170 : 70;
   } else holder.spinStart = 0;
   return base * (rapid ? 0.45 : 1);
 }
@@ -286,6 +290,7 @@ function resetGame() {
   dayTime = 0;
   gameOver = false;
   downed = false; downedUntil = 0; reviveProgress = 0; reviveUsedThisWave = false;
+  runStarted = false; subwayLootRound = 0;
   underground = false; surfaceX = 0; surfaceY = 0; spinStart = 0;
   shopOpen = false;
   damageBonus = 0;
@@ -333,6 +338,7 @@ function nearestSubwayEntrance(x, y) {
 function nearestTunnelExitX(x) { return Math.round(x / 960) * 960; }
 function toggleSubway(now) {
   if (gameOver || shopOpen || paused || downed) return false;
+  if (zombies.some(z => z.boss && !z.dead)) { toastText = 'CANNOT LEAVE - BOSS FIGHT!'; toastUntil = now + 2000; return false; }
   if (!underground) {
     const e = nearestSubwayEntrance(player.x, player.y);
     if (!e || Math.hypot(e.x - player.x, e.y - player.y) > 80) {
@@ -343,7 +349,9 @@ function toggleSubway(now) {
     player.x = 0; player.y = 0; target = null; activePointer = null;
     zombies = []; bullets = []; goo = []; grenadeList = [];
     for (const t of teammates) { const sp = teammateSlot(t); t.x = sp.x; t.y = sp.y; }
-    makeDrop(180, -90, now + 20000, 'health'); makeDrop(-180, 90, now + 20000, Math.random() < 0.5 ? 'gun' : 'rapid');
+    if (round !== subwayLootRound) { subwayLootRound = round; makeDrop(180, -90, now + 20000, 'health'); makeDrop(-180, 90, now + 20000, Math.random() < 0.5 ? 'gun' : 'rapid'); }
+    for (const d of drops) if (!!d.under === underground) collideBuildings(d);
+    for (const b of barricades) if (!!b.under === underground) collideBuildings(b);
     for (let i = 0; i < 5; i++) spawnZombie();
     lastSpawn = now;
     toastText = 'SUBWAY TUNNEL - LOOT + ZOMBIES'; toastUntil = now + 2500; soundWave();
@@ -356,6 +364,8 @@ function toggleSubway(now) {
   zombies = []; bullets = []; goo = []; grenadeList = [];
   collideBuildings(player);
   for (const t of teammates) { const sp = teammateSlot(t); t.x = sp.x; t.y = sp.y; collideBuildings(t); }
+  for (const d of drops) if (!!d.under === underground) collideBuildings(d);
+  for (const b of barricades) if (!!b.under === underground) collideBuildings(b);
   for (let i = 0; i < 4; i++) spawnZombie();
   lastSpawn = now;
   toastText = 'BACK ON THE STREET'; toastUntil = now + 2000; soundWave();
@@ -493,6 +503,7 @@ function scoreValue(z){ return (hardcore ? 2 : 1) * (z.queen?15:(z.boss?10:(z.ty
 function killZombie(z, now, award){
   if (z.dead) return; z.dead = true;
   if (award !== false){
+    runStarted = true;
     score += scoreValue(z); totalKills++; stats.kills++;
     if (z.boss) stats.boss++; else { roundKills++; if (stats[z.type] !== undefined) stats[z.type]++; }
     saveStats(); updateBest(); checkAchievements(now); checkDaily(now);
@@ -500,7 +511,7 @@ function killZombie(z, now, award){
   burst(z.x, z.y, '#76ff03', 18); soundZombieDie();
   if (z.boss){
     burst(z.x, z.y, '#ffea00', 60);
-    powerText = (z.queen ? 'QUEEN DOWN! +15' : 'BOSS DOWN! +10'); weaponBannerUntil = now + 2500;
+    powerText = (z.queen ? 'QUEEN DOWN! +' : 'BOSS DOWN! +') + scoreValue(z); weaponBannerUntil = now + 2500;
     ['health','rapid','shield'].forEach((t,i)=>{ const a=i*Math.PI*2/3; makeDrop(z.x + Math.cos(a)*75, z.y + Math.sin(a)*75, now + 12000, t); });
   } else if (award !== false && Math.random() < 0.3){
     const types = ['gun','health','speed','rapid','shield','bomb'];
@@ -524,6 +535,7 @@ function explodeCar(c, now){
 }
 function throwGrenade(now){
   if (gameOver || shopOpen || paused || downed || grenades<=0) return false;
+  runStarted = true;
   grenades--;
   const near = nearestZombie();
   const tx = near ? near.x : player.x + Math.cos(aimAngle)*220;
@@ -534,6 +546,7 @@ function throwGrenade(now){
 }
 function doDash(now){
   if (gameOver || shopOpen || paused || downed || now < dashReadyAt) return false;
+  runStarted = true;
   let dx = Math.cos(aimAngle), dy = Math.sin(aimAngle);
   if (target){ const wx=target.x+camX-player.x, wy=target.y+camY-player.y, d=Math.hypot(wx,wy); if(d>4){dx=wx/d;dy=wy/d;} }
   dashDirX=dx; dashDirY=dy; dashUntil=now+180; dashReadyAt=now+3000;
@@ -544,7 +557,7 @@ function buildBarricade(now){
   if (gameOver || shopOpen || paused || downed) return false;
   if (barricades.length>=3){ toastText='MAX 3 BARRICADES'; toastUntil=now+1500; return false; }
   if (score<5){ toastText='NEED 5 SCORE TO BUILD'; toastUntil=now+1500; return false; }
-  score-=5;
+  score-=5; runStarted = true;
   const b={x:player.x+Math.cos(aimAngle)*58,y:player.y+Math.sin(aimAngle)*58,r:24,hp:70,maxHp:70,under:underground};
   collideBuildings(b); barricades.push(b);
   toastText='BARRICADE BUILT -5'; toastUntil=now+1500; soundPickup();
@@ -576,7 +589,7 @@ canvas.addEventListener('pointerdown', e => {
   if (gameOver) { if (performance.now() - gameOverAt > 800) resetGame(); return; }
   if (shopOpen) { shopTap(pos); return; }
   activePointer = (e.pointerId === undefined ? 'mouse' : e.pointerId);
-  target = pos;
+  target = pos; runStarted = true;
 });
 canvas.addEventListener('pointermove', e => {
   if (target && (e.pointerId === undefined || activePointer === null || e.pointerId === activePointer)) target = pointerPos(e);
@@ -748,8 +761,11 @@ function updateTeammates(now, dt) {
       t.aim = Math.atan2(near.y - t.y, near.x - t.x);
       // same level-ups as the player: wave weapon unlock, DAMAGE+, gun Lv, RAPID
       const tw = currentWeapon();
-      if (now - t.lastShot > effectiveFireEvery(tw, now, now < rapidUntil, t) && hasLineOfSight(t.x, t.y, near.x, near.y)) {
+      const los = near.type === 'ghost' || hasLineOfSight(t.x, t.y, near.x, near.y); // ghosts can be shot through walls
+      if (!los) t.spinStart = 0;
+      if (los && now - t.lastShot > effectiveFireEvery(tw, now, now < rapidUntil, t)) {
         t.lastShot = now;
+        if (tw.name === 'MINIGUN' && !t.spinStart) t.spinStart = now;
         for (const off of tw.angles) {
           const a = t.aim + off + (tw.name === 'MINIGUN' ? (Math.random() - 0.5) * 0.18 : (tw.name === 'MACHINE GUN' ? (Math.random() - 0.5) * 0.08 : 0));
           bullets.push({ x: t.x + Math.cos(a) * 24, y: t.y + Math.sin(a) * 24,
@@ -818,7 +834,8 @@ function checkWaveClear(now) {
   shopOpen = true;
   shopOpenedAt = now;
   shopMsg = cityChanged ? 'NOW ENTERING: ' + currentCity().name + '!' : 'Spend score - REX+MAX get upgrades too';
-  if (cityChanged) { collideBuildings(player); for (const d of drops) collideBuildings(d); for (const b of barricades) collideBuildings(b); }
+  spinStart = 0; for (const t of teammates) t.spinStart = 0;
+  if (cityChanged) { collideBuildings(player); for (const d of drops) if (!!d.under === underground) collideBuildings(d); for (const b of barricades) if (!!b.under === underground) collideBuildings(b); }
   pendingWaveSize = waveBurstSize();
   updateBest(); checkAchievements(now); checkDaily(now);
   return true;
@@ -842,7 +859,7 @@ function update(now) {
   }
   if (!downed && now < dashUntil){ player.x += dashDirX * 9 * dt; player.y += dashDirY * 9 * dt; }
   collideBuildings(player);
-  if (inSafeZone(player.x, player.y) && health < maxHealth) health = Math.min(maxHealth, health + 0.06 * dt);
+  if (!downed && inSafeZone(player.x, player.y) && health < maxHealth) health = Math.min(maxHealth, health + 0.06 * dt);
   camX = player.x - 300;
   camY = player.y - 200;
   if (!underground && !cars.some(c => !c.dead && Math.hypot(c.x-player.x,c.y-player.y) < 1000)) spawnCars(); // new area gets its own cars
@@ -855,7 +872,7 @@ function update(now) {
   grenadeList = grenadeList.filter(g=>!g.done);
 
   if (pendingWaveSize > 0 && now >= waveBreakUntil) {
-    if (round % 5 === 0) { spawnBoss(); for (let i = 0; i < Math.min(8, 3 + round); i++) spawnZombie(); } else { for (let i = 0; i < pendingWaveSize; i++) spawnZombie(); }
+    if (round % 5 === 0) { spawnBoss(); for (let i = 0; i < Math.min(8, 3 + round) && zombies.length < zombieCap(); i++) spawnZombie(); } else { for (let i = 0; i < pendingWaveSize && zombies.length < zombieCap(); i++) spawnZombie(); }
     pendingWaveSize = 0;
     lastSpawn = now;
     soundWave();
@@ -885,6 +902,7 @@ function update(now) {
       });
     }
     lastShot = now;
+    if (weapon.name === 'MINIGUN' && !spinStart) spinStart = now;
     soundShoot();
   }
 
@@ -949,7 +967,7 @@ function update(now) {
     if (z.flash > 0) z.flash -= dt;
 
     const distNow = Math.hypot(player.x - z.x, player.y - z.y);
-    if (distNow < player.r + z.r) {
+    if (distNow < player.r + z.r && !(z.type === 'ghost' && pointInBuilding(z.x, z.y))) { // no hitting through the wall
       if (hurtPlayer(z.queen ? 30 : (z.boss ? 25 : (z.type === 'tank' ? 15 : (z.type === 'ghost' ? 12 : (z.type === 'baby' ? 5 : 10)))), now, true) && gameOver) break;
     }
   }
@@ -970,7 +988,7 @@ function update(now) {
 
   for (const b of bullets) {
     if (shopOpen || gameOver) break;
-    if (pointInBuilding(b.x, b.y)) { b.dead = true; continue; }
+    if (pointInBuilding(b.x, b.y) && !zombies.some(z => !z.dead && z.type === 'ghost' && Math.hypot(b.x - z.x, b.y - z.y) < z.r + 4)) { b.dead = true; continue; }
     let hitCar = false;
     for (const c of cars) if (!underground && !b.teammate && !c.dead && Math.hypot(b.x-c.x,b.y-c.y) < c.r){
       b.dead = true; hitCar = true; c.hp -= (b.dmg||1); burst(c.x,c.y,'#ffb300',4); soundHit();
@@ -998,9 +1016,9 @@ function update(now) {
 
   for (const d of drops) {
     if (shopOpen) break;
-    if (!!d.under === underground && now < d.until && !(d.type === 'health' && health >= maxHealth) && !(d.type === 'gun' && weaponLevel >= 5) &&
+    if (!downed && !!d.under === underground && now < d.until && !(d.type === 'health' && health >= maxHealth) && !(d.type === 'gun' && weaponLevel >= 5) &&
         Math.hypot(d.x - player.x, d.y - player.y) < player.r + 16) {
-      d.taken = true;
+      d.taken = true; runStarted = true;
       weaponBannerUntil = now + 1800;
       soundPickup();
       if (d.type === 'health') { health = Math.min(maxHealth, health + 30); powerText = '+30 HEALTH!'; burst(player.x, player.y, '#00e676', 16); }
@@ -1584,7 +1602,7 @@ function draw(now) {
 
   const subwayLabel = underground ? 'EXIT S' : (() => { const e = nearestSubwayEntrance(player.x, player.y); return (e && Math.hypot(e.x-player.x,e.y-player.y) <= 80) ? 'ENTER S' : 'SUBWAY'; })();
   const hardLabel = hardcore ? 'HARDCORE ON' : 'HARDCORE';
-  for (const [btn,label] of (shopOpen||paused ? [] : (gameOver ? [[HARD_BTN,hardLabel]] :
+  for (const [btn,label] of (shopOpen||paused||downed ? [] : (gameOver ? [[HARD_BTN,hardLabel]] :
       [[GREN_BTN,'GREN '+grenades],[DASH_BTN, now<dashReadyAt?'DASH..':'DASH'],[BUILD_BTN,'BUILD 5'],[SUBWAY_BTN,subwayLabel],[HARD_BTN,hardLabel]]))){
     ctx.fillStyle='rgba(0,0,0,0.65)'; ctx.fillRect(btn.x,btn.y,btn.w,btn.h);
     ctx.strokeStyle='rgba(255,255,255,0.45)'; ctx.lineWidth=1; ctx.strokeRect(btn.x,btn.y,btn.w,btn.h);
