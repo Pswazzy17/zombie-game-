@@ -62,6 +62,7 @@ const SKINS = [
 let skinIndex = 0;
 try { skinIndex = Math.max(0, Math.min(SKINS.length-1, parseInt(localStorage.getItem('zombieSkin')||'0',10)||0)); } catch (e) {}
 function skinUnlocked(i) { return best.wave >= SKINS[i].need; }
+if (!skinUnlocked(skinIndex)) skinIndex = 0; // stored skin may be locked (best reset/corrupt)
 function cycleSkin() {
   for (let n=1;n<=SKINS.length;n++){ const i=(skinIndex+n)%SKINS.length; if (skinUnlocked(i)){ skinIndex=i; break; } }
   try { localStorage.setItem('zombieSkin', String(skinIndex)); } catch (e) {}
@@ -117,8 +118,8 @@ function shiftTimers(dur) {
   lastDamage += dur;
   for (const d of drops) if (d.until > pausedAt) d.until += dur;
   for (const g of goo) if (g.until > pausedAt) g.until += dur;
-  for (const z of zombies) { if (z.nextSpit) z.nextSpit += dur; if (z.nextScream) z.nextScream += dur; if (z.fuseUntil) z.fuseUntil += dur; if (z.nextMinion) z.nextMinion += dur; }
-  for (const g of grenadeList) g.boomAt += dur;
+  for (const z of zombies) { if (z.nextSpit > pausedAt) z.nextSpit += dur; if (z.nextScream > pausedAt) z.nextScream += dur; if (z.fuseUntil > pausedAt) z.fuseUntil += dur; if (z.nextMinion > pausedAt) z.nextMinion += dur; }
+  for (const g of grenadeList) if (g.boomAt > pausedAt) g.boomAt += dur;
   if (dashUntil > pausedAt) dashUntil += dur;
   if (dashReadyAt > pausedAt) dashReadyAt += dur;
   if (toastUntil > pausedAt) toastUntil += dur;
@@ -386,8 +387,8 @@ function explodeAt(x, y, radius, dmg, now, hurtSelf){
   const victims = zombies.filter(z=>!z.dead && Math.hypot(z.x-x,z.y-y) < radius + z.r);
   for (const z of victims){ if (shopOpen) break; z.hp -= dmg; z.flash = 5; if (z.hp<=0) killZombie(z, now); }
   zombies = zombies.filter(z=>!z.dead);
-  for (const c of cars) if (!c.dead && Math.hypot(c.x-x,c.y-y) < radius + c.r && Math.hypot(c.x-x,c.y-y) > 1){ c.hp -= dmg; if (c.hp<=0) explodeCar(c, now); }
-  if (hurtSelf && Math.hypot(player.x-x,player.y-y) < radius) hurtPlayer(hurtSelf, now, false);
+  for (const c of cars) { if (shopOpen || gameOver) break; if (!c.dead && Math.hypot(c.x-x,c.y-y) < radius + c.r && Math.hypot(c.x-x,c.y-y) > 1){ c.hp -= dmg; if (c.hp<=0) explodeCar(c, now); } }
+  if (!shopOpen && !gameOver && hurtSelf && Math.hypot(player.x-x,player.y-y) < radius) hurtPlayer(hurtSelf, now, false);
 }
 function explodeCar(c, now){
   if (c.dead) return; c.dead = true;
@@ -418,6 +419,7 @@ function buildBarricade(now){
   if (score<5){ toastText='NEED 5 SCORE TO BUILD'; toastUntil=now+1500; return false; }
   score-=5;
   const b={x:player.x+Math.cos(aimAngle)*58,y:player.y+Math.sin(aimAngle)*58,r:24,hp:70,maxHp:70};
+  const bh = unlockedHalf(); b.x = Math.max(-bh, Math.min(bh, b.x)); b.y = Math.max(-bh, Math.min(bh, b.y));
   collideBuildings(b); barricades.push(b);
   toastText='BARRICADE BUILT -5'; toastUntil=now+1500; soundPickup();
   return true;
@@ -473,6 +475,7 @@ function shopTap(pos) {
       if (speedUntil > shopOpenedAt) speedUntil += paused;
       if (rapidUntil > shopOpenedAt) rapidUntil += paused;
       if (weaponBannerUntil > shopOpenedAt) weaponBannerUntil += paused;
+      if (toastUntil > shopOpenedAt) toastUntil += paused;
       for (const d of drops) if (d.until > shopOpenedAt) d.until += paused;
       shopOpenedAt = 0;
     }
@@ -570,6 +573,7 @@ function update(now) {
   player.y = Math.max(-half, Math.min(half, player.y));
   camX = player.x - 300;
   camY = player.y - 200;
+  if (!cars.some(c => !c.dead && Math.hypot(c.x-player.x,c.y-player.y) < 1000)) spawnCars(); // new area gets its own cars
 
   for (const g of grenadeList){
     const t = Math.max(0, 1 - (g.boomAt - now)/450);
@@ -586,7 +590,7 @@ function update(now) {
   }
 
   const spawnEvery = Math.max(700, 2000 - (round - 1) * 200);
-  if (pendingWaveSize === 0 && now - lastSpawn > spawnEvery) {
+  if (pendingWaveSize === 0 && zombies.length < 30 && now - lastSpawn > spawnEvery) {
     spawnZombie();
     lastSpawn = now;
   }
@@ -616,21 +620,22 @@ function update(now) {
   bullets = bullets.filter(b => Math.hypot(b.x - player.x, b.y - player.y) < 700);
 
   const nightBoost = 1 + 0.25 * darkness(); // zombies faster at night
-  for (const z of zombies) {
+  for (const z of [...zombies]) { // snapshot: summons act next frame, not this one
+    if (shopOpen || gameOver) break;
     const dx = player.x - z.x;
     const dy = player.y - z.y;
     const d = Math.hypot(dx, dy) || 1;
     let spd = z.speed * nightBoost;
     if (inSafeZone(z.x,z.y)) spd *= 0.35; // safe house slows zombies
     if (z.queen){
-      if (now >= (z.nextMinion||0) && zombies.length < 22){ z.nextMinion = now + 6000; spawnZombie(); spawnZombie(); toastText='QUEEN CALLS MINIONS!'; toastUntil=now+1800; }
+      if (now >= (z.nextMinion||0) && zombies.length < 22){ z.nextMinion = now + 6000; for (let i=0;i<2 && zombies.length<22;i++) spawnZombie(); toastText='QUEEN CALLS MINIONS!'; toastUntil=now+1800; }
       if (d < 420 && now >= (z.nextSpit||0)){ z.nextSpit = now + 3000;
         for (const off of [-0.25,0,0.25]){ const a=Math.atan2(dy,dx)+off; goo.push({x:z.x+Math.cos(a)*50,y:z.y+Math.sin(a)*50,vx:Math.cos(a)*3.2,vy:Math.sin(a)*3.2,r:8,dmg:14,until:now+3000}); }
         soundSpit(); }
     }
     if (z.type==='screamer' && now >= (z.nextScream||0)){
       z.nextScream = now + 5000;
-      if (zombies.length < 25){ for(let i=0;i<2;i++) spawnZombie(); toastText='SCREAMER CALLED ZOMBIES!'; toastUntil=now+1800; playTone(1200,1800,0.35,'sawtooth',0.09); }
+      if (zombies.length < 25){ for(let i=0;i<2 && zombies.length<25;i++) spawnZombie(); toastText='SCREAMER CALLED ZOMBIES!'; toastUntil=now+1800; playTone(1200,1800,0.35,'sawtooth',0.09); }
     }
     if (z.type==='exploder'){
       if (d < 75 && !z.fuseUntil){ z.fuseUntil = now + 600; playTone(1000,1000,0.1,'square',0.1); }
@@ -641,7 +646,7 @@ function update(now) {
       }
     }
     const bar = barricades.find(b=>Math.hypot(b.x-z.x,b.y-z.y) < b.r + z.r + 4);
-    if (bar && !z.boss){
+    if (bar && !z.boss && z.type !== 'spitter'){ // spitters shoot over barricades instead of meleeing them
       bar.hp -= 0.25 * dt; z.wobble += 0.08*dt;
       if (bar.hp<=0){ barricades = barricades.filter(b=>b!==bar); burst(bar.x,bar.y,'#8d6e63',16); }
       continue;
@@ -691,7 +696,7 @@ function update(now) {
   if (gameOver) return;
 
   for (const b of bullets) {
-    if (shopOpen) break;
+    if (shopOpen || gameOver) break;
     if (pointInBuilding(b.x, b.y)) { b.dead = true; continue; }
     let hitCar = false;
     for (const c of cars) if (!c.dead && Math.hypot(b.x-c.x,b.y-c.y) < c.r){
@@ -716,6 +721,7 @@ function update(now) {
   }
   bullets = bullets.filter(b => !b.dead);
   zombies = zombies.filter(z => !z.dead);
+  if (gameOver) return; // no drop pickups/score after death in the same frame
 
   for (const d of drops) {
     if (shopOpen) break;
@@ -1244,7 +1250,7 @@ function draw(now) {
     ctx.textAlign = 'left';
   }
 
-  for (const [btn,label] of [[GREN_BTN,'GREN '+grenades],[DASH_BTN, now<dashReadyAt?'DASH..':'DASH'],[BUILD_BTN,'BUILD 5']]){
+  for (const [btn,label] of (shopOpen||gameOver||paused ? [] : [[GREN_BTN,'GREN '+grenades],[DASH_BTN, now<dashReadyAt?'DASH..':'DASH'],[BUILD_BTN,'BUILD 5']])){
     ctx.fillStyle='rgba(0,0,0,0.65)'; ctx.fillRect(btn.x,btn.y,btn.w,btn.h);
     ctx.strokeStyle='rgba(255,255,255,0.45)'; ctx.lineWidth=1; ctx.strokeRect(btn.x,btn.y,btn.w,btn.h);
     ctx.fillStyle='#ffffff'; ctx.font='bold 13px Arial'; ctx.textAlign='center';
