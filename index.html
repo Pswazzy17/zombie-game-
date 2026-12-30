@@ -114,6 +114,7 @@ function shiftTimers(dur) {
   if (waveBreakUntil > pausedAt && waveBreakUntil !== Infinity) waveBreakUntil += dur;
   if (shopOpenedAt) shopOpenedAt += dur; // else NEXT WAVE double-counts the pause
   lastShot += dur;
+  for (const t of teammates) t.lastShot += dur;
   lastSpawn += dur;
   lastDamage += dur;
   for (const d of drops) if (d.until > pausedAt) d.until += dur;
@@ -152,6 +153,7 @@ const SHOP_ITEMS = [
 ];
 const NEXT_WAVE_BTN = { x:180, y:302, w:240, h:44 };
 let camX = -300, camY = -200;
+let teammates = [];
 let lastShot = 0, lastSpawn = 0, lastDamage = 0;
 let aimAngle = 0;
 let audioCtx = null;
@@ -207,6 +209,10 @@ function cityIndexForWave(w) { return Math.floor((Math.max(1, w) - 1) / 2) % CIT
 function currentCity() { return CITIES[cityIndexForWave(round)]; }
 function resetGame() {
   player = { x:0, y:0, r:18, speed:3 };
+  teammates = [
+    { name:'REX', x:-45, y:-42, r:16, color:'#1565c0', light:'#42a5f5', slotX:-45, slotY:-42, aim:0, lastShot:performance.now() },
+    { name:'MAX', x:-45, y:42, r:16, color:'#e65100', light:'#ff9800', slotX:-45, slotY:42, aim:0, lastShot:performance.now() }
+  ];
   camX = -300; camY = -200;
   zombies = [];
   bullets = [];
@@ -492,6 +498,7 @@ function shopTap(pos) {
       if (weaponBannerUntil > shopOpenedAt) weaponBannerUntil += paused;
       if (toastUntil > shopOpenedAt) toastUntil += paused;
       for (const d of drops) if (d.until > shopOpenedAt) d.until += paused;
+      for (const t of teammates) t.lastShot += paused;
       shopOpenedAt = 0;
     }
     roundBannerUntil = now + 2000;
@@ -542,6 +549,70 @@ function burst(x, y, color, amount) {
   }
 }
 
+
+function teammateSlot(t) {
+  const c = Math.cos(aimAngle), sn = Math.sin(aimAngle);
+  return { x: player.x + t.slotX * c - t.slotY * sn, y: player.y + t.slotX * sn + t.slotY * c };
+}
+function updateTeammates(now, dt) {
+  for (const t of teammates) {
+    const slot = teammateSlot(t);
+    const dx = slot.x - t.x, dy = slot.y - t.y;
+    const d = Math.hypot(dx, dy);
+    if (d > 420) { t.x = slot.x; t.y = slot.y; } // catch-up teleport if left far behind
+    else if (d > 4) {
+      const spd = Math.min(6, 3.4 + d / 60); // hustle when behind, stroll in formation
+      t.x += dx / d * spd * dt; t.y += dy / d * spd * dt;
+    }
+    collideBuildings(t);
+    const half = unlockedHalf();
+    t.x = Math.max(-half, Math.min(half, t.x));
+    t.y = Math.max(-half, Math.min(half, t.y));
+    // auto-shoot nearest zombie in range; bullets use normal kill path (score + quota)
+    let near = null, nd = 420;
+    for (const z of zombies) { if (z.dead) continue; const zd = Math.hypot(z.x - t.x, z.y - t.y); if (zd < nd) { nd = zd; near = z; } }
+    if (near) {
+      t.aim = Math.atan2(near.y - t.y, near.x - t.x);
+      if (now - t.lastShot > 600) {
+        t.lastShot = now;
+        bullets.push({ x: t.x + Math.cos(t.aim) * 24, y: t.y + Math.sin(t.aim) * 24,
+          vx: Math.cos(t.aim) * 8, vy: Math.sin(t.aim) * 8, dmg: 1, color: t.light, size: 3, teammate: true });
+        playTone(660, 220, 0.06, 'square', 0.02);
+      }
+    } else t.aim = aimAngle;
+  }
+}
+function drawTeammate(t, now) {
+  ctx.save();
+  ctx.translate(t.x, t.y);
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.beginPath(); ctx.ellipse(0, 19, 17, 6, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.rotate(t.aim);
+  const step = Math.sin(now / 110 + t.slotY) * 5;
+  ctx.strokeStyle = '#37474f'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-4, -6); ctx.lineTo(-13 - step, -9); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-4, 6); ctx.lineTo(-13 + step, 9); ctx.stroke();
+  ctx.fillStyle = '#4e342e'; ctx.beginPath(); ctx.arc(-11, 0, 9, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = t.color; ctx.beginPath(); ctx.arc(0, 0, 16, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = t.light; ctx.beginPath(); ctx.arc(2, 0, 12, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#263238'; ctx.fillRect(-3, -9, 10, 18);
+  ctx.strokeStyle = t.color; ctx.lineWidth = 6;
+  ctx.beginPath(); ctx.moveTo(5, -10); ctx.lineTo(17, -4); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(5, 10); ctx.lineTo(22, 3); ctx.stroke();
+  ctx.fillStyle = '#263238'; ctx.fillRect(10, -3, 26, 7);
+  ctx.fillStyle = '#90a4ae'; ctx.fillRect(32, -2, 7, 5);
+  if (now - t.lastShot < 70 && t.lastShot > 0) {
+    ctx.fillStyle = '#ffee58'; ctx.beginPath();
+    ctx.moveTo(39, 0); ctx.lineTo(51, -5); ctx.lineTo(47, 0); ctx.lineTo(51, 5); ctx.closePath(); ctx.fill();
+  }
+  ctx.fillStyle = '#ffcc80'; ctx.beginPath(); ctx.arc(6, 0, 9, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = t.color; ctx.beginPath(); ctx.arc(4, 0, 9.5, Math.PI * 0.6, Math.PI * 1.4); ctx.fill();
+  ctx.fillRect(9, -7, 7, 14);
+  ctx.restore();
+  ctx.fillStyle = '#ffffff'; ctx.font = 'bold 11px Arial'; ctx.textAlign = 'center';
+  ctx.fillText(t.name, t.x, t.y - 24);
+  ctx.textAlign = 'left';
+}
 function checkWaveClear(now) {
   if (gameOver || shopOpen || roundKills < killsNeeded()) return false;
   if (zombies.some(z => z.boss && !z.dead)) return false;
@@ -557,6 +628,7 @@ function checkWaveClear(now) {
   goo = [];
   grenadeList = [];
   spawnCars();
+  for (const t of teammates) { const sp = teammateSlot(t); t.x = sp.x; t.y = sp.y; collideBuildings(t); }
   target = null;
   activePointer = null;
   shopOpen = true;
@@ -634,6 +706,7 @@ function update(now) {
     soundShoot();
   }
 
+  updateTeammates(now, dt);
   for (const b of bullets) { b.x += b.vx * dt; b.y += b.vy * dt; }
   bullets = bullets.filter(b => Math.hypot(b.x - player.x, b.y - player.y) < 700);
 
@@ -1060,6 +1133,7 @@ function draw(now) {
     ctx.fillStyle = '#b9f6ca';
     ctx.beginPath(); ctx.arc(g.x - g.vx, g.y - g.vy, 3.5, 0, Math.PI * 2); ctx.fill();
   }
+  for (const t of teammates) drawTeammate(t, now);
   drawPlayer(now);
   if (now < shieldUntil) {
     ctx.strokeStyle = 'rgba(179,136,255,0.9)';
@@ -1139,6 +1213,8 @@ function draw(now) {
     ctx.fillStyle = z.boss ? '#ff1744' : (z.type === 'runner' ? '#ff9100' : (z.type === 'tank' ? '#a1887f' : (z.type === 'spitter' ? '#1de9b6' : (z.type==='exploder'?'#ff5722':(z.type==='screamer'?'#b39ddb':(z.type==='armored'?'#eceff1':'#ce93d8'))))));
     ctx.beginPath(); ctx.arc(mmX(z.x), mmY(z.y), z.boss ? 4.5 : 2.5, 0, Math.PI * 2); ctx.fill();
   }
+  ctx.fillStyle = '#40c4ff';
+  for (const t of teammates) { ctx.beginPath(); ctx.arc(mmX(t.x), mmY(t.y), 3, 0, Math.PI * 2); ctx.fill(); }
   ctx.fillStyle = '#00e676';
   ctx.beginPath(); ctx.arc(mm.x + mm.w / 2, mm.y + mm.h / 2, 3.5, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#ffffff'; ctx.font = 'bold 10px Arial';
