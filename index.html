@@ -23,6 +23,14 @@ let totalKills = 0;
 let newBest = false;
 let best = { wave: 0, score: 0, kills: 0 };
 try { const savedBest = JSON.parse(localStorage.getItem('zombieBestV1') || 'null'); if (savedBest) best = { wave: Math.max(0,savedBest.wave|0), score: Math.max(0,savedBest.score|0), kills: Math.max(0,savedBest.kills|0) }; } catch (e) {}
+let bestHardcore = { wave: 0, score: 0, kills: 0 };
+try { const sb = JSON.parse(localStorage.getItem('zombieBestHardcore') || 'null'); if (sb) bestHardcore = { wave: Math.max(0,sb.wave|0), score: Math.max(0,sb.score|0), kills: Math.max(0,sb.kills|0) }; } catch (e) {}
+let hardcore = false;
+try { hardcore = localStorage.getItem('zombieHardcore') === 'on'; } catch (e) {}
+let downed = false, downedUntil = 0, reviveProgress = 0, reviveUsedThisWave = false;
+let underground = false, surfaceX = 0, surfaceY = 0;
+let spinStart = 0; // minigun spin-up start (player)
+let spawnCapLimit = Infinity; // summon caps (screamer/queen) also bind baby packs
 let shopOpenedAt = 0, gameOverAt = 0, activePointer = null, lastFrame = 0;
 let goo = [];
 let paused = false, pausedAt = 0;
@@ -35,11 +43,13 @@ const PAUSE_BTN = { x:514, y:12, w:36, h:36 };
 const GREN_BTN = { x:12, y:350, w:62, h:38 };
 const DASH_BTN = { x:82, y:350, w:62, h:38 };
 const BUILD_BTN = { x:152, y:350, w:72, h:38 };
+const SUBWAY_BTN = { x:232, y:350, w:84, h:38 };
+const HARD_BTN = { x:324, y:350, w:96, h:38 };
 const SKIN_BTN = { x:424, y:40, w:76, h:30 };
 let grenades = 3, grenadeList = [], armor = 0;
 let dashUntil = 0, dashReadyAt = 0, dashDirX = 1, dashDirY = 0;
 let barricades = [], cars = [];
-let stats = { boss:0, tank:0, spitter:0, exploder:0, screamer:0, armored:0, kills:0 };
+let stats = { boss:0, tank:0, spitter:0, exploder:0, screamer:0, armored:0, ghost:0, baby:0, kills:0 };
 try { const ss = JSON.parse(localStorage.getItem('zombieStats') || 'null'); if (ss) for (const k in stats) stats[k] = Math.max(0, ss[k]|0); } catch (e) {}
 let achievements = [];
 try { achievements = JSON.parse(localStorage.getItem('zombieAchievements') || '[]'); if (!Array.isArray(achievements)) achievements = []; } catch (e) {}
@@ -61,7 +71,7 @@ const SKINS = [
 ];
 let skinIndex = 0;
 try { skinIndex = Math.max(0, Math.min(SKINS.length-1, parseInt(localStorage.getItem('zombieSkin')||'0',10)||0)); } catch (e) {}
-function skinUnlocked(i) { return best.wave >= SKINS[i].need; }
+function skinUnlocked(i) { return Math.max(best.wave, bestHardcore.wave) >= SKINS[i].need; }
 if (!skinUnlocked(skinIndex)) skinIndex = 0; // stored skin may be locked (best reset/corrupt)
 function cycleSkin() {
   for (let n=1;n<=SKINS.length;n++){ const i=(skinIndex+n)%SKINS.length; if (skinUnlocked(i)){ skinIndex=i; break; } }
@@ -90,12 +100,29 @@ function checkAchievements(now){
   }
 }
 function saveStats(){ try{localStorage.setItem('zombieStats',JSON.stringify(stats));}catch(e){} }
+function doGameOver(now){
+  health=0; downed=false; gameOver=true; gameOverAt=now; target=null; activePointer=null; updateBest(); soundGameOver();
+}
 function hurtPlayer(amount, now, useGate){
   if (gameOver || now < shieldUntil || now < dashUntil) return false;
   if (useGate && now - lastDamage <= 500) return false;
-  health -= amount * (1 - armor*0.15);
   lastDamage = now; burst(player.x, player.y, '#ff5252', 8); soundHurt();
-  if (health <= 0){ health=0; gameOver=true; gameOverAt=now; target=null; activePointer=null; updateBest(); soundGameOver(); }
+  if (downed){ reviveProgress = Math.max(0, reviveProgress - 800); return true; } // hits knock the revive back
+  health -= amount * (1 - armor*0.15);
+  if (health <= 0){
+    health = 0;
+    if (!hardcore && !reviveUsedThisWave && teammates.length){
+      downed = true; downedUntil = now + 12000; reviveProgress = 0; target = null; activePointer = null;
+      toastText = 'DOWN! ' + teammates[0].name + ' IS COMING - HOLD ON!'; toastUntil = now + 3000; soundBoss();
+    } else doGameOver(now);
+  }
+  return true;
+}
+function toggleHardcore(now){
+  if (!(gameOver || (score === 0 && totalKills === 0 && round === 1))){ toastText='HARDCORE: SET BEFORE A RUN'; toastUntil=(now||0)+1800; return false; }
+  hardcore = !hardcore;
+  try { localStorage.setItem('zombieHardcore', hardcore ? 'on' : 'off'); } catch (e) {}
+  toastText = hardcore ? 'HARDCORE ON: 1 LIFE, 2x SCORE' : 'HARDCORE OFF'; toastUntil = (now||0) + 2200;
   return true;
 }
 const SOUND_BTN = { x:556, y:12, w:36, h:36 };
@@ -124,6 +151,7 @@ function shiftTimers(dur) {
   if (dashUntil > pausedAt) dashUntil += dur;
   if (dashReadyAt > pausedAt) dashReadyAt += dur;
   if (toastUntil > pausedAt) toastUntil += dur;
+  if (downedUntil > pausedAt) downedUntil += dur;
 }
 function togglePause(now) {
   if (gameOver) return;
@@ -134,12 +162,14 @@ function toggleSound() {
   soundOn = !soundOn;
   try { localStorage.setItem('zombieSound', soundOn ? 'on' : 'off'); } catch (e) {}
 }
+function activeBest() { return hardcore ? bestHardcore : best; }
 function updateBest() {
-  const beat = round > best.wave || score > best.score || totalKills > best.kills;
-  if (round > best.wave) best.wave = round;
-  if (score > best.score) best.score = score;
-  if (totalKills > best.kills) best.kills = totalKills;
-  if (beat) { newBest = true; try { localStorage.setItem('zombieBestV1', JSON.stringify(best)); } catch (e) {} }
+  const b = activeBest();
+  const beat = round > b.wave || score > b.score || totalKills > b.kills;
+  if (round > b.wave) b.wave = round;
+  if (score > b.score) b.score = score;
+  if (totalKills > b.kills) b.kills = totalKills;
+  if (beat) { newBest = true; try { localStorage.setItem(hardcore ? 'zombieBestHardcore' : 'zombieBestV1', JSON.stringify(b)); } catch (e) {} }
 }
 const SHOP_ITEMS = [
   { id:'heal',   label:'HEAL +50',      cost:5,  x:100, y:100, w:190, h:42 },
@@ -162,8 +192,18 @@ const WEAPONS = [
   { name:'PISTOL', fireEvery:450, angles:[0], speed:7, dmg:1, color:'#ffee58', size:4 },
   { name:'SHOTGUN', fireEvery:750, angles:[-0.28,-0.14,0,0.14,0.28], speed:7, dmg:1, color:'#ffab40', size:4 },
   { name:'MACHINE GUN', fireEvery:140, angles:[0], speed:8, dmg:1, color:'#69f0ae', size:3 },
-  { name:'RIFLE', fireEvery:650, angles:[0], speed:11, dmg:4, color:'#40c4ff', size:6 }
+  { name:'RIFLE', fireEvery:650, angles:[0], speed:11, dmg:4, color:'#40c4ff', size:6 },
+  { name:'MINIGUN', fireEvery:70, angles:[0], speed:9, dmg:1, color:'#ff7043', size:3 }
 ];
+// minigun spin-up: first ~0.8s of continuous fire is slower, then full speed
+function effectiveFireEvery(weapon, now, rapid, holder) {
+  let base = weapon.fireEvery;
+  if (weapon.name === 'MINIGUN') {
+    if (!holder.spinStart) holder.spinStart = now;
+    base = (now - holder.spinStart < 800) ? 170 : 70;
+  } else holder.spinStart = 0;
+  return base * (rapid ? 0.45 : 1);
+}
 function killsNeeded() { return 8 + round * 2; }
 // more zombies: faster spawns, batches in later waves, higher cap (quota unchanged)
 function zombieCap() { return Math.min(48, 36 + (round - 1) * 2); } // Wave 1: 36 -> Wave 7+: 48
@@ -215,8 +255,8 @@ function currentCity() { return CITIES[cityIndexForWave(round)]; }
 function resetGame() {
   player = { x:0, y:0, r:18, speed:3 };
   teammates = [
-    { name:'REX', x:-45, y:-42, r:16, color:'#1565c0', light:'#42a5f5', slotX:-45, slotY:-42, aim:0, lastShot:performance.now() },
-    { name:'MAX', x:-45, y:42, r:16, color:'#e65100', light:'#ff9800', slotX:-45, slotY:42, aim:0, lastShot:performance.now() }
+    { name:'REX', x:-45, y:-42, r:16, color:'#1565c0', light:'#42a5f5', slotX:-45, slotY:-42, aim:0, lastShot:performance.now(), spinStart:0 },
+    { name:'MAX', x:-45, y:42, r:16, color:'#e65100', light:'#ff9800', slotX:-45, slotY:42, aim:0, lastShot:performance.now(), spinStart:0 }
   ];
   camX = -300; camY = -200;
   zombies = [];
@@ -245,6 +285,8 @@ function resetGame() {
   pausedAt = 0;
   dayTime = 0;
   gameOver = false;
+  downed = false; downedUntil = 0; reviveProgress = 0; reviveUsedThisWave = false;
+  underground = false; surfaceX = 0; surfaceY = 0; spinStart = 0;
   shopOpen = false;
   damageBonus = 0;
   shopMsg = '';
@@ -273,12 +315,58 @@ function buildingAt(bx, by) {
   if (forcedSafe) type = 'safe';
   return { x: bx * 320 + 55, y: by * 320 + 55, w: 180, h: 140, store: type === 'store', type: type, hue: h };
 }
+// subway entrances sit at street intersections every 3 blocks
+function nearbySubwayEntrances(x, y, range) {
+  const list = [];
+  const x0 = Math.floor((x - range) / 320), x1 = Math.floor((x + range) / 320);
+  const y0 = Math.floor((y - range) / 320), y1 = Math.floor((y + range) / 320);
+  for (let bx = x0; bx <= x1; bx++) for (let by = y0; by <= y1; by++) {
+    if (((bx % 3) + 3) % 3 === 1 && ((by % 3) + 3) % 3 === 1) list.push({ x: bx * 320, y: by * 320 });
+  }
+  return list;
+}
+function nearestSubwayEntrance(x, y) {
+  let bestE = null, bd = 1e18;
+  for (const e of nearbySubwayEntrances(x, y, 1600)) { const d = Math.hypot(e.x - x, e.y - y); if (d < bd) { bd = d; bestE = e; } }
+  return bestE;
+}
+function nearestTunnelExitX(x) { return Math.round(x / 960) * 960; }
+function toggleSubway(now) {
+  if (gameOver || shopOpen || paused || downed) return false;
+  if (!underground) {
+    const e = nearestSubwayEntrance(player.x, player.y);
+    if (!e || Math.hypot(e.x - player.x, e.y - player.y) > 80) {
+      toastText = e ? 'SUBWAY ' + Math.round(Math.hypot(e.x - player.x, e.y - player.y)) + 'm - FOLLOW THE S ON MAP' : 'NO SUBWAY NEARBY';
+      toastUntil = now + 2000; return false;
+    }
+    surfaceX = e.x; surfaceY = e.y; underground = true;
+    player.x = 0; player.y = 0; target = null; activePointer = null;
+    zombies = []; bullets = []; goo = []; grenadeList = [];
+    for (const t of teammates) { const sp = teammateSlot(t); t.x = sp.x; t.y = sp.y; }
+    makeDrop(180, -90, now + 20000, 'health'); makeDrop(-180, 90, now + 20000, Math.random() < 0.5 ? 'gun' : 'rapid');
+    for (let i = 0; i < 5; i++) spawnZombie();
+    lastSpawn = now;
+    toastText = 'SUBWAY TUNNEL - LOOT + ZOMBIES'; toastUntil = now + 2500; soundWave();
+    return true;
+  }
+  const ex = nearestTunnelExitX(player.x);
+  if (Math.hypot(ex - player.x, player.y) > 90) { toastText = 'EXIT STAIRS AT THE S SIGN'; toastUntil = now + 2000; return false; }
+  underground = false;
+  player.x = surfaceX; player.y = surfaceY + 60; target = null; activePointer = null;
+  zombies = []; bullets = []; goo = []; grenadeList = [];
+  collideBuildings(player);
+  for (const t of teammates) { const sp = teammateSlot(t); t.x = sp.x; t.y = sp.y; collideBuildings(t); }
+  for (let i = 0; i < 4; i++) spawnZombie();
+  lastSpawn = now;
+  toastText = 'BACK ON THE STREET'; toastUntil = now + 2000; soundWave();
+  return true;
+}
 function safeHouseNear(x,y){
   let bestB=null,bd=1e18;
   for(const b of nearbyBuildings(x,y,1100)) if(b.type==='safe'){const d=Math.hypot(b.x+b.w/2-x,b.y+b.h/2-y); if(d<bd){bd=d;bestB=b;}}
   return bestB;
 }
-function inSafeZone(x,y){ const b=safeHouseNear(x,y); return !!(b && Math.hypot(b.x+b.w/2-x,b.y+b.h/2-y)<270); }
+function inSafeZone(x,y){ if (underground) return false; const b=safeHouseNear(x,y); return !!(b && Math.hypot(b.x+b.w/2-x,b.y+b.h/2-y)<270); }
 function spawnCars(){
   cars=[];
   const colors=['#c62828','#1565c0','#f9a825','#6a1b9a','#00838f','#ef6c00'];
@@ -299,6 +387,7 @@ function nearbyBuildings(x, y, range) {
   return list;
 }
 function collideBuildings(o) {
+  if (underground) { o.y = Math.max(-165, Math.min(165, o.y)); return false; } // tunnel walls
   let blocked = false;
   for (const b of nearbyBuildings(o.x, o.y, 260)) {
     const cx = Math.max(b.x, Math.min(o.x, b.x + b.w));
@@ -320,16 +409,21 @@ function collideBuildings(o) {
   return blocked;
 }
 function pointInBuilding(x, y) {
+  if (underground) return false;
   for (const b of nearbyBuildings(x, y, 260)) if (x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h) return true;
   return false;
 }
 function makeDrop(x, y, until, type) {
-  const d = { x: x, y: y, r: 16, until: until, type: type };
+  const d = { x: x, y: y, r: 16, until: until, type: type, under: underground };
   collideBuildings(d);
   drops.push(d);
 }
-function spawnZombie() {
+function spawnZombie(forceType) {
   let sx, sy;
+  if (underground) {
+    sx = player.x + (Math.random() < 0.5 ? -1 : 1) * (380 + Math.random() * 160);
+    sy = Math.max(-140, Math.min(140, (Math.random() - 0.5) * 280));
+  } else {
   const spots = nearbyBuildings(player.x, player.y, 750).filter(b => {
     const d = Math.hypot(b.x + b.w/2 - player.x, b.y + b.h/2 - player.y);
     return d > 330 && d < 760;
@@ -347,24 +441,34 @@ function spawnZombie() {
     sx = player.x + Math.cos(a) * 460;
     sy = player.y + Math.sin(a) * 460;
   }
+  }
   const roll = Math.random();
-  let type = 'normal'; let cum = 0;
-  const table = [['tank',4,0.12],['spitter',5,0.12],['exploder',6,0.10],['screamer',7,0.08],['armored',8,0.10],['runner',3,0.20]];
-  for (const [t,minR,ch] of table){ if (round>=minR){ cum+=ch; if (roll<cum){ type=t; break; } } }
+  let type = forceType || 'normal'; let cum = 0;
+  const table = [['tank',4,0.12],['spitter',5,0.12],['exploder',6,0.10],['screamer',7,0.08],['armored',8,0.10],['runner',3,0.20],['ghost',6,0.08],['baby',4,0.10]];
+  if (!forceType) for (const [t,minR,ch] of table){ if (round>=minR){ cum+=ch; if (roll<cum){ type=t; break; } } }
   const baseHp = 3 + Math.floor((round - 1) / 2);
   const baseSpeed = 0.55 + Math.random() * 0.35 + (round - 1) * 0.06;
   const nz = {
     x: sx, y: sy, type: type,
-    r: type === 'tank' ? 30 : (type === 'runner' ? 16 : (type === 'spitter' ? 19 : (type === 'armored' ? 24 : 20))),
-    hp: type === 'tank' ? 18 + round * 2 : (type === 'runner' ? 2 : (type === 'spitter' ? 6 + Math.floor((round - 5) / 2) : (type === 'exploder' ? 3 : (type === 'screamer' ? 8 : (type === 'armored' ? 14 + round : baseHp))))),
-    speed: type === 'tank' ? 0.32 : (type === 'runner' ? 1.35 + Math.random() * 0.3 + (round - 3) * 0.03 : (type === 'spitter' ? 0.5 : (type === 'exploder' ? 1.1 : (type === 'screamer' ? 0.45 : (type === 'armored' ? 0.4 : baseSpeed))))),
+    r: type === 'tank' ? 30 : (type === 'baby' ? 11 : (type === 'ghost' ? 18 : (type === 'runner' ? 16 : (type === 'spitter' ? 19 : (type === 'armored' ? 24 : 20))))),
+    hp: type === 'tank' ? 18 + round * 2 : (type === 'baby' ? 1 : (type === 'ghost' ? 5 + Math.floor(round / 2) : (type === 'runner' ? 2 : (type === 'spitter' ? 6 + Math.floor((round - 5) / 2) : (type === 'exploder' ? 3 : (type === 'screamer' ? 8 : (type === 'armored' ? 14 + round : baseHp))))))),
+    speed: type === 'tank' ? 0.32 : (type === 'baby' ? 1.55 + Math.random() * 0.3 : (type === 'ghost' ? 0.42 : (type === 'runner' ? 1.35 + Math.random() * 0.3 + (round - 3) * 0.03 : (type === 'spitter' ? 0.5 : (type === 'exploder' ? 1.1 : (type === 'screamer' ? 0.45 : (type === 'armored' ? 0.4 : baseSpeed))))))),
     wobble: Math.random() * Math.PI * 2,
     flash: 0,
     nextSpit: type === 'spitter' ? performance.now() + 1200 : 0,
     nextScream: type === 'screamer' ? performance.now() + 3000 : 0, fuseUntil: 0
   };
-  collideBuildings(nz);
+  collideBuildings(nz); // spawn outside buildings; ghosts drift through walls once moving
   zombies.push(nz);
+  if (type === 'baby' && !forceType) { // baby pack: 3-4 more, still respecting the cap
+    const extra = 3 + Math.floor(Math.random() * 2);
+    for (let i = 0; i < extra && zombies.length < Math.min(zombieCap(), spawnCapLimit); i++) {
+      spawnZombie('baby');
+      const b = zombies[zombies.length - 1];
+      b.x = sx + (Math.random() - 0.5) * 90; b.y = sy + (Math.random() - 0.5) * 90;
+      if (underground) b.y = Math.max(-150, Math.min(150, b.y)); else collideBuildings(b);
+    }
+  }
 }
 
 function spawnBoss() {
@@ -379,12 +483,13 @@ function spawnBoss() {
     speed: queen ? 0.38 : 0.42 + round * 0.02,
     wobble: Math.random() * Math.PI * 2, flash: 0
   };
+  if (underground) { boss.x = player.x + (Math.random() < 0.5 ? -480 : 480); boss.y = 0; }
   collideBuildings(boss);
   zombies.push(boss);
   soundBoss();
 }
 
-function scoreValue(z){ return z.queen?15:(z.boss?10:(z.type==='tank'||z.type==='armored'?3:(z.type==='spitter'||z.type==='screamer'?2:1))); }
+function scoreValue(z){ return (hardcore ? 2 : 1) * (z.queen?15:(z.boss?10:(z.type==='tank'||z.type==='armored'?3:(z.type==='spitter'||z.type==='screamer'||z.type==='ghost'?2:1)))); }
 function killZombie(z, now, award){
   if (z.dead) return; z.dead = true;
   if (award !== false){
@@ -409,7 +514,7 @@ function explodeAt(x, y, radius, dmg, now, hurtSelf){
   const victims = zombies.filter(z=>!z.dead && Math.hypot(z.x-x,z.y-y) < radius + z.r);
   for (const z of victims){ if (shopOpen) break; z.hp -= dmg; z.flash = 5; if (z.hp<=0) killZombie(z, now); }
   zombies = zombies.filter(z=>!z.dead);
-  for (const c of cars) { if (shopOpen || gameOver) break; if (!c.dead && Math.hypot(c.x-x,c.y-y) < radius + c.r && Math.hypot(c.x-x,c.y-y) > 1){ c.hp -= dmg; if (c.hp<=0) explodeCar(c, now); } }
+  for (const c of cars) { if (underground || shopOpen || gameOver) break; if (!c.dead && Math.hypot(c.x-x,c.y-y) < radius + c.r && Math.hypot(c.x-x,c.y-y) > 1){ c.hp -= dmg; if (c.hp<=0) explodeCar(c, now); } }
   if (!shopOpen && !gameOver && hurtSelf && Math.hypot(player.x-x,player.y-y) < radius) hurtPlayer(hurtSelf, now, false);
 }
 function explodeCar(c, now){
@@ -418,7 +523,7 @@ function explodeCar(c, now){
   explodeAt(c.x, c.y, 115, 45, now, 18);
 }
 function throwGrenade(now){
-  if (gameOver || shopOpen || paused || grenades<=0) return false;
+  if (gameOver || shopOpen || paused || downed || grenades<=0) return false;
   grenades--;
   const near = nearestZombie();
   const tx = near ? near.x : player.x + Math.cos(aimAngle)*220;
@@ -428,7 +533,7 @@ function throwGrenade(now){
   return true;
 }
 function doDash(now){
-  if (gameOver || shopOpen || paused || now < dashReadyAt) return false;
+  if (gameOver || shopOpen || paused || downed || now < dashReadyAt) return false;
   let dx = Math.cos(aimAngle), dy = Math.sin(aimAngle);
   if (target){ const wx=target.x+camX-player.x, wy=target.y+camY-player.y, d=Math.hypot(wx,wy); if(d>4){dx=wx/d;dy=wy/d;} }
   dashDirX=dx; dashDirY=dy; dashUntil=now+180; dashReadyAt=now+3000;
@@ -436,11 +541,11 @@ function doDash(now){
   return true;
 }
 function buildBarricade(now){
-  if (gameOver || shopOpen || paused) return false;
+  if (gameOver || shopOpen || paused || downed) return false;
   if (barricades.length>=3){ toastText='MAX 3 BARRICADES'; toastUntil=now+1500; return false; }
   if (score<5){ toastText='NEED 5 SCORE TO BUILD'; toastUntil=now+1500; return false; }
   score-=5;
-  const b={x:player.x+Math.cos(aimAngle)*58,y:player.y+Math.sin(aimAngle)*58,r:24,hp:70,maxHp:70};
+  const b={x:player.x+Math.cos(aimAngle)*58,y:player.y+Math.sin(aimAngle)*58,r:24,hp:70,maxHp:70,under:underground};
   collideBuildings(b); barricades.push(b);
   toastText='BARRICADE BUILT -5'; toastUntil=now+1500; soundPickup();
   return true;
@@ -464,6 +569,8 @@ canvas.addEventListener('pointerdown', e => {
   if (inBtn(pos, GREN_BTN)) { throwGrenade(performance.now()); return; }
   if (inBtn(pos, DASH_BTN)) { doDash(performance.now()); return; }
   if (inBtn(pos, BUILD_BTN)) { buildBarricade(performance.now()); return; }
+  if (inBtn(pos, SUBWAY_BTN)) { toggleSubway(performance.now()); return; }
+  if (inBtn(pos, HARD_BTN)) { toggleHardcore(performance.now()); return; }
   if (paused) return;
   if (activePointer !== null && e.pointerId !== undefined && e.pointerId !== activePointer) return;
   if (gameOver) { if (performance.now() - gameOverAt > 800) resetGame(); return; }
@@ -563,12 +670,13 @@ function hasLineOfSight(x1, y1, x2, y2) {
 }
 function updateTeammates(now, dt) {
   for (const t of teammates) {
-    const slot = teammateSlot(t);
+    const reviving = downed && t === teammates[0];
+    const slot = reviving ? { x: player.x, y: player.y } : teammateSlot(t);
     collideBuildings({ r: 16, get x() { return slot.x; }, set x(v) { slot.x = v; }, get y() { return slot.y; }, set y(v) { slot.y = v; } });
-    if (pointInBuilding(slot.x, slot.y)) { slot.x = player.x; slot.y = player.y; } // formation spot inside a wall: stand with player
+    if (!underground && pointInBuilding(slot.x, slot.y)) { slot.x = player.x; slot.y = player.y; } // formation spot inside a wall: stand with player
     // detour around buildings via a corner graph when the direct path is blocked
     let dest = slot;
-    if (!hasLineOfSight(t.x, t.y, slot.x, slot.y)) {
+    if (!underground && !hasLineOfSight(t.x, t.y, slot.x, slot.y)) {
       const nodes = [{ x: t.x, y: t.y }];
       for (const b of nearbyBuildings(t.x, t.y, 520)) {
         for (const [cx, cy] of [[b.x - 26, b.y - 26], [b.x + b.w + 26, b.y - 26],
@@ -617,7 +725,7 @@ function updateTeammates(now, dt) {
     if (d > 420) { t.x = slot.x; t.y = slot.y; } // catch-up teleport if left far behind
     else if (d > 4) {
       // same SPEED UP / speed power-up level-ups as the player
-      const spd = Math.min(8, Math.min(6, 3.4 + d / 60) * (player.speed / 3) * (now < speedUntil ? 1.6 : 1));
+      const spd = Math.min(9, Math.min(reviving ? 7 : 6, 3.4 + d / 60) * (player.speed / 3) * (now < speedUntil ? 1.6 : 1));
       t.x += dx / dd * spd * dt; t.y += dy / dd * spd * dt;
       collideBuildings(t);
     }
@@ -625,21 +733,32 @@ function updateTeammates(now, dt) {
     // auto-shoot nearest zombie in range; bullets use normal kill path (score + quota)
     let near = null, nd = 420;
     for (const z of zombies) { if (z.dead) continue; const zd = Math.hypot(z.x - t.x, z.y - t.y); if (zd < nd) { nd = zd; near = z; } }
-    if (near) {
+    if (reviving && Math.hypot(player.x - t.x, player.y - t.y) < 52) {
+      t.aim = Math.atan2(player.y - t.y, player.x - t.x); // channeling the revive, not shooting
+      reviveProgress += dt * 16.667;
+      if (Math.random() < 0.3) burst(player.x, player.y, '#00e676', 2);
+      if (reviveProgress >= 3000) {
+        downed = false; reviveUsedThisWave = true; reviveProgress = 0;
+        health = Math.ceil(maxHealth * 0.5); shieldUntil = Math.max(shieldUntil, now + 2000);
+        powerText = t.name + ' REVIVED YOU!'; weaponBannerUntil = now + 2200; soundPickup();
+        burst(player.x, player.y, '#00e676', 30);
+        checkWaveClear(now);
+      }
+    } else if (near) {
       t.aim = Math.atan2(near.y - t.y, near.x - t.x);
       // same level-ups as the player: wave weapon unlock, DAMAGE+, gun Lv, RAPID
       const tw = currentWeapon();
-      if (now - t.lastShot > tw.fireEvery * (now < rapidUntil ? 0.45 : 1) && hasLineOfSight(t.x, t.y, near.x, near.y)) {
+      if (now - t.lastShot > effectiveFireEvery(tw, now, now < rapidUntil, t) && hasLineOfSight(t.x, t.y, near.x, near.y)) {
         t.lastShot = now;
         for (const off of tw.angles) {
-          const a = t.aim + off;
+          const a = t.aim + off + (tw.name === 'MINIGUN' ? (Math.random() - 0.5) * 0.18 : (tw.name === 'MACHINE GUN' ? (Math.random() - 0.5) * 0.08 : 0));
           bullets.push({ x: t.x + Math.cos(a) * 24, y: t.y + Math.sin(a) * 24,
             vx: Math.cos(a) * tw.speed, vy: Math.sin(a) * tw.speed,
             dmg: tw.dmg + damageBonus + (weaponLevel >= 5 ? 1 : 0), color: t.light, size: tw.size, teammate: true });
         }
         playTone(660, 220, 0.06, 'square', 0.02);
       }
-    } else t.aim = aimAngle;
+    } else { t.aim = aimAngle; t.spinStart = 0; }
   }
 }
 function drawTeammate(t, now) {
@@ -678,12 +797,13 @@ function drawTeammate(t, now) {
   ctx.textAlign = 'left';
 }
 function checkWaveClear(now) {
-  if (gameOver || shopOpen || roundKills < killsNeeded()) return false;
+  if (gameOver || shopOpen || downed || roundKills < killsNeeded()) return false;
   if (zombies.some(z => z.boss && !z.dead)) return false;
   const prevCity = cityIndexForWave(round);
   round++;
   const cityChanged = cityIndexForWave(round) !== prevCity;
   roundKills = 0;
+  reviveUsedThisWave = false; // one revive per wave
   roundBannerUntil = 0;
   waveBreakUntil = Infinity;
   health = Math.min(maxHealth, health + 20);
@@ -691,7 +811,7 @@ function checkWaveClear(now) {
   bullets = [];
   goo = [];
   grenadeList = [];
-  spawnCars();
+  if (!underground) spawnCars();
   for (const t of teammates) { const sp = teammateSlot(t); t.x = sp.x; t.y = sp.y; collideBuildings(t); }
   target = null;
   activePointer = null;
@@ -710,7 +830,8 @@ function update(now) {
   if (lastFrame) dayTime += Math.min(100, Math.max(0, now - lastFrame));
   lastFrame = now;
 
-  if (target) {
+  if (downed && now >= downedUntil) { doGameOver(now); return; }
+  if (target && !downed) {
     const dx = (target.x + camX) - player.x;
     const dy = (target.y + camY) - player.y;
     const d = Math.hypot(dx, dy);
@@ -719,12 +840,12 @@ function update(now) {
       player.y += dy / d * player.speed * (now < speedUntil ? 1.6 : 1) * dt;
     }
   }
-  if (now < dashUntil){ player.x += dashDirX * 9 * dt; player.y += dashDirY * 9 * dt; }
+  if (!downed && now < dashUntil){ player.x += dashDirX * 9 * dt; player.y += dashDirY * 9 * dt; }
   collideBuildings(player);
   if (inSafeZone(player.x, player.y) && health < maxHealth) health = Math.min(maxHealth, health + 0.06 * dt);
   camX = player.x - 300;
   camY = player.y - 200;
-  if (!cars.some(c => !c.dead && Math.hypot(c.x-player.x,c.y-player.y) < 1000)) spawnCars(); // new area gets its own cars
+  if (!underground && !cars.some(c => !c.dead && Math.hypot(c.x-player.x,c.y-player.y) < 1000)) spawnCars(); // new area gets its own cars
 
   for (const g of grenadeList){
     const t = Math.max(0, 1 - (g.boomAt - now)/450);
@@ -749,9 +870,10 @@ function update(now) {
   if (near) aimAngle = Math.atan2(near.y - player.y, near.x - player.x);
 
   const weapon = currentWeapon();
-  if (near && now - lastShot > weapon.fireEvery * (now < rapidUntil ? 0.45 : 1)) {
+  if (!near || downed) spinStart = 0;
+  if (near && !downed && now - lastShot > effectiveFireEvery(weapon, now, now < rapidUntil, { get spinStart(){return spinStart}, set spinStart(v){spinStart=v} })) {
     for (const off of weapon.angles) {
-      const a = aimAngle + off + (weapon.name === 'MACHINE GUN' ? (Math.random() - 0.5) * 0.08 : 0);
+      const a = aimAngle + off + (weapon.name === 'MINIGUN' ? (Math.random() - 0.5) * 0.18 : (weapon.name === 'MACHINE GUN' ? (Math.random() - 0.5) * 0.08 : 0));
       bullets.push({
         x: player.x + Math.cos(a) * 28,
         y: player.y + Math.sin(a) * 28,
@@ -779,14 +901,14 @@ function update(now) {
     let spd = z.speed * nightBoost;
     if (inSafeZone(z.x,z.y)) spd *= 0.35; // safe house slows zombies
     if (z.queen){
-      if (now >= (z.nextMinion||0) && zombies.length < 36){ z.nextMinion = now + 6000; for (let i=0;i<3 && zombies.length<36;i++) spawnZombie(); toastText='QUEEN CALLS MINIONS!'; toastUntil=now+1800; }
+      if (now >= (z.nextMinion||0) && zombies.length < 36){ z.nextMinion = now + 6000; spawnCapLimit = 36; for (let i=0;i<3 && zombies.length<36;i++) spawnZombie(); spawnCapLimit = Infinity; toastText='QUEEN CALLS MINIONS!'; toastUntil=now+1800; }
       if (d < 420 && now >= (z.nextSpit||0)){ z.nextSpit = now + 3000;
         for (const off of [-0.25,0,0.25]){ const a=Math.atan2(dy,dx)+off; goo.push({x:z.x+Math.cos(a)*50,y:z.y+Math.sin(a)*50,vx:Math.cos(a)*3.2,vy:Math.sin(a)*3.2,r:8,dmg:14,until:now+3000}); }
         soundSpit(); }
     }
     if (z.type==='screamer' && now >= (z.nextScream||0)){
       z.nextScream = now + 5000;
-      if (zombies.length < 42){ for(let i=0;i<3 && zombies.length<42;i++) spawnZombie(); toastText='SCREAMER CALLED ZOMBIES!'; toastUntil=now+1800; playTone(1200,1800,0.35,'sawtooth',0.09); }
+      if (zombies.length < 42){ spawnCapLimit = 42; for(let i=0;i<3 && zombies.length<42;i++) spawnZombie(); spawnCapLimit = Infinity; toastText='SCREAMER CALLED ZOMBIES!'; toastUntil=now+1800; playTone(1200,1800,0.35,'sawtooth',0.09); }
     }
     if (z.type==='exploder'){
       if (d < 75 && !z.fuseUntil){ z.fuseUntil = now + 600; playTone(1000,1000,0.1,'square',0.1); }
@@ -796,8 +918,8 @@ function update(now) {
         continue;
       }
     }
-    const bar = barricades.find(b=>Math.hypot(b.x-z.x,b.y-z.y) < b.r + z.r + 4);
-    if (bar && !z.boss && z.type !== 'spitter'){ // spitters shoot over barricades instead of meleeing them
+    const bar = barricades.find(b=>!!b.under === underground && Math.hypot(b.x-z.x,b.y-z.y) < b.r + z.r + 4);
+    if (bar && !z.boss && z.type !== 'spitter' && z.type !== 'ghost'){ // ghosts drift through barricades too // spitters shoot over barricades instead of meleeing them
       bar.hp -= 0.25 * dt; z.wobble += 0.08*dt;
       if (bar.hp<=0){ barricades = barricades.filter(b=>b!==bar); burst(bar.x,bar.y,'#8d6e63',16); }
       continue;
@@ -816,19 +938,19 @@ function update(now) {
       z.x += dx / d * spd * dt;
       z.y += dy / d * spd * dt;
     }
-    const blocked = collideBuildings(z);
+    const blocked = z.type === 'ghost' ? (underground ? collideBuildings(z) : false) : collideBuildings(z);
     if (blocked && d > player.r + z.r + 2) {
       // slide around the building instead of pushing head-on forever
       z.x += (-dy / d) * spd * dt;
       z.y += (dx / d) * spd * dt;
       collideBuildings(z);
     }
-    z.wobble += (z.type === 'runner' ? 0.18 : (z.type === 'tank' ? 0.04 : 0.08)) * dt;
+    z.wobble += (z.type === 'baby' ? 0.3 : (z.type === 'runner' ? 0.18 : (z.type === 'tank' ? 0.04 : (z.type === 'ghost' ? 0.05 : 0.08)))) * dt;
     if (z.flash > 0) z.flash -= dt;
 
     const distNow = Math.hypot(player.x - z.x, player.y - z.y);
     if (distNow < player.r + z.r) {
-      if (hurtPlayer(z.queen ? 30 : (z.boss ? 25 : (z.type === 'tank' ? 15 : 10)), now, true) && gameOver) break;
+      if (hurtPlayer(z.queen ? 30 : (z.boss ? 25 : (z.type === 'tank' ? 15 : (z.type === 'ghost' ? 12 : (z.type === 'baby' ? 5 : 10)))), now, true) && gameOver) break;
     }
   }
 
@@ -850,7 +972,7 @@ function update(now) {
     if (shopOpen || gameOver) break;
     if (pointInBuilding(b.x, b.y)) { b.dead = true; continue; }
     let hitCar = false;
-    for (const c of cars) if (!b.teammate && !c.dead && Math.hypot(b.x-c.x,b.y-c.y) < c.r){
+    for (const c of cars) if (!underground && !b.teammate && !c.dead && Math.hypot(b.x-c.x,b.y-c.y) < c.r){
       b.dead = true; hitCar = true; c.hp -= (b.dmg||1); burst(c.x,c.y,'#ffb300',4); soundHit();
       if (c.hp<=0) explodeCar(c, now);
       break;
@@ -876,7 +998,7 @@ function update(now) {
 
   for (const d of drops) {
     if (shopOpen) break;
-    if (now < d.until && !(d.type === 'health' && health >= maxHealth) && !(d.type === 'gun' && weaponLevel >= 5) &&
+    if (!!d.under === underground && now < d.until && !(d.type === 'health' && health >= maxHealth) && !(d.type === 'gun' && weaponLevel >= 5) &&
         Math.hypot(d.x - player.x, d.y - player.y) < player.r + 16) {
       d.taken = true;
       weaponBannerUntil = now + 1800;
@@ -898,7 +1020,7 @@ function update(now) {
       }
     }
   }
-  drops = drops.filter(d => !d.taken && now < d.until);
+  drops = drops.filter(d => !d.taken && now < d.until); // other-side drops keep their own timer
 
   for (const p of particles) {
     p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= Math.pow(0.92, dt); p.vy *= Math.pow(0.92, dt); p.life -= dt;
@@ -906,7 +1028,32 @@ function update(now) {
   particles = particles.filter(p => p.life > 0);
 }
 
+function drawTunnel() {
+  ctx.fillStyle = '#0d1117'; ctx.fillRect(camX, camY, 600, 400);
+  ctx.fillStyle = '#1c2733'; ctx.fillRect(camX, -185, 600, 370); // tunnel floor
+  ctx.fillStyle = '#263238'; ctx.fillRect(camX, -185, 600, 26); ctx.fillRect(camX, 159, 600, 26); // walls
+  ctx.fillStyle = '#37474f';
+  const px0 = Math.floor(camX / 320) * 320;
+  for (let x = px0 - 320; x < camX + 700; x += 320) { ctx.fillRect(x, -185, 34, 60); ctx.fillRect(x, 125, 34, 60); } // pillars
+  // tracks down the middle
+  ctx.fillStyle = '#4e342e';
+  for (let x = px0 - 320; x < camX + 700; x += 42) ctx.fillRect(x, -34, 26, 68);
+  ctx.fillStyle = '#90a4ae'; ctx.fillRect(camX, -26, 600, 6); ctx.fillRect(camX, 20, 600, 6);
+  ctx.fillStyle = '#ffee58'; ctx.fillRect(camX, -150, 600, 5); // platform edge line
+  // exit stairs every 960
+  const ex0 = Math.floor(camX / 960) * 960;
+  for (let x = ex0 - 960; x < camX + 1000; x += 960) {
+    ctx.fillStyle = '#102027'; ctx.fillRect(x - 42, -185, 84, 62);
+    ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 3; ctx.strokeRect(x - 42, -185, 84, 62);
+    ctx.fillStyle = '#00e5ff'; ctx.font = 'bold 20px Arial'; ctx.textAlign = 'center';
+    ctx.fillText('S EXIT', x, -146); ctx.textAlign = 'left';
+    ctx.fillStyle = '#455a64';
+    for (let i = 0; i < 4; i++) ctx.fillRect(x - 34 + i * 4, -128 + i * 9, 68 - i * 8, 7);
+  }
+  ctx.fillStyle = 'rgba(0,229,255,0.10)'; ctx.fillRect(camX, camY, 600, 400);
+}
 function drawBackground() {
+  if (underground) { drawTunnel(); return; }
   const city = currentCity();
   ctx.fillStyle = city.ground;
   ctx.fillRect(camX, camY, 600, 400);
@@ -947,6 +1094,15 @@ function drawBackground() {
     ctx.fillStyle = darkness() > 0.15 ? '#ffe082' : '#90a4ae';
     ctx.beginPath(); ctx.arc(x - 55, y - 55, 2.5, 0, Math.PI * 2); ctx.fill();
   }
+  // subway entrances: stairs + S sign at street corners
+  for (const e of nearbySubwayEntrances(camX + 300, camY + 200, 560)) {
+    ctx.fillStyle = '#102027'; ctx.fillRect(e.x - 42, e.y - 30, 84, 60);
+    ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 3; ctx.strokeRect(e.x - 42, e.y - 30, 84, 60);
+    ctx.fillStyle = '#455a64';
+    for (let i = 0; i < 4; i++) ctx.fillRect(e.x - 34 + i * 4, e.y - 22 + i * 11, 68 - i * 8, 8);
+    ctx.fillStyle = '#00e5ff'; ctx.font = 'bold 18px Arial'; ctx.textAlign = 'center';
+    ctx.fillText('S SUBWAY', e.x, e.y - 40); ctx.textAlign = 'left';
+  }
   // open map: no boundary drawn
   const sb = safeHouseNear(player.x, player.y);
   if (sb){ ctx.strokeStyle='rgba(0,230,118,0.55)'; ctx.lineWidth=3; ctx.setLineDash([10,8]);
@@ -957,7 +1113,7 @@ function zombieColors(z){
   if (z.queen) return ['#ad1457','#ec407a','#880e4f'];
   return {normal:['#7b1fa2','#9c27b0','#4a148c'],runner:['#e65100','#ff9800','#bf360c'],tank:['#4e342e','#6d4c41','#3e2723'],
     spitter:['#00695c','#00bfa5','#004d40'],exploder:['#d84315','#ff7043','#bf360c'],screamer:['#4527a0','#7e57c2','#311b92'],
-    armored:['#37474f','#90a4ae','#263238']}[z.type||'normal'] || ['#7b1fa2','#9c27b0','#4a148c'];
+    armored:['#37474f','#90a4ae','#263238'],ghost:['#b2ebf2','#e0f7fa','#80deea'],baby:['#ad1457','#f48fb1','#880e4f']}[z.type||'normal'] || ['#7b1fa2','#9c27b0','#4a148c'];
 }
 function drawZombie(z) {
   const bob = Math.sin(z.wobble) * 2;
@@ -969,6 +1125,8 @@ function drawZombie(z) {
   if (z.boss) ctx.scale(z.queen?2.4:2.2, z.queen?2.4:2.2);
   else if (z.type === 'tank') ctx.scale(1.5, 1.5);
   else if (z.type === 'runner') ctx.scale(0.85, 0.85);
+  else if (z.type === 'baby') ctx.scale(0.55, 0.55);
+  if (z.type === 'ghost') ctx.globalAlpha = 0.55;
 
   ctx.fillStyle = 'rgba(118,255,3,0.14)';
   ctx.beginPath(); ctx.arc(0, 0, 27, 0, Math.PI * 2); ctx.fill();
@@ -1017,7 +1175,7 @@ function drawZombie(z) {
     ctx.beginPath(); ctx.arc(5,0,6,0,Math.PI*2); ctx.fill(); ctx.shadowBlur=0; }
   if (z.type==='exploder' && z.fuseUntil){ ctx.strokeStyle = Math.floor(performance.now()/120)%2?'#ff1744':'#ffffff'; ctx.lineWidth=4;
     ctx.beginPath(); ctx.arc(0,0,26,0,Math.PI*2); ctx.stroke(); }
-  const zlabel = z.queen?'TOXIC QUEEN':({tank:'TANK',spitter:'SPITTER',exploder:'EXPLODER',screamer:'SCREAMER',armored:'ARMORED'}[z.type]);
+  const zlabel = z.queen?'TOXIC QUEEN':({tank:'TANK',spitter:'SPITTER',exploder:'EXPLODER',screamer:'SCREAMER',armored:'ARMORED',ghost:'GHOST',baby:'BABY'}[z.type]);
   if (zlabel && !z.boss || z.queen) {
     ctx.save(); ctx.rotate(-angle);
     ctx.font = 'bold 11px Arial'; ctx.textAlign = 'center';
@@ -1132,6 +1290,7 @@ function draw(now) {
   drawBackground();
 
   for (const d of drops) {
+    if (!!d.under !== underground) continue;
     ctx.save();
     ctx.translate(d.x, d.y);
     const dropStyle = {gun:['#ff8f00','GUN'],health:['#00c853','+HP'],speed:['#2979ff','SPEED'],rapid:['#ffd600','RAPID'],shield:['#7c4dff','SHIELD'],bomb:['#d50000','BOMB']}[d.type || 'gun'];
@@ -1150,7 +1309,7 @@ function draw(now) {
     ctx.restore();
   }
 
-  for (const c of cars){ if(c.dead) continue; ctx.save(); ctx.translate(c.x,c.y); ctx.rotate(c.angle);
+  for (const c of cars){ if(c.dead || underground) continue; ctx.save(); ctx.translate(c.x,c.y); ctx.rotate(c.angle);
     ctx.fillStyle='rgba(0,0,0,0.4)'; ctx.fillRect(-24,-13,52,30);
     ctx.fillStyle=c.color; ctx.fillRect(-26,-15,52,30);
     ctx.fillStyle='#263238'; ctx.fillRect(-12,-11,24,22);
@@ -1158,7 +1317,7 @@ function draw(now) {
     ctx.fillStyle='#111'; for(const [wx,wy] of [[-18,-17],[14,-17],[-18,13],[14,13]]) ctx.fillRect(wx,wy,10,6);
     if(c.hp<c.maxHp){ ctx.fillStyle='#ff1744'; ctx.fillRect(-26,-24,52*Math.max(0,c.hp)/c.maxHp,5); }
     ctx.restore(); }
-  for (const b of barricades){ ctx.save(); ctx.translate(b.x,b.y);
+  for (const b of barricades){ if (!!b.under !== underground) continue; ctx.save(); ctx.translate(b.x,b.y);
     ctx.fillStyle='#6d4c41'; ctx.fillRect(-26,-10,52,20); ctx.fillStyle='#8d6e63'; ctx.fillRect(-26,-10,52,6); ctx.fillRect(-26,4,52,6);
     ctx.fillStyle='#00e676'; ctx.fillRect(-26,-18,52*Math.max(0,b.hp)/b.maxHp,5); ctx.restore(); }
   for (const g of grenadeList){ ctx.fillStyle='#33691e'; ctx.beginPath(); ctx.arc(g.x,g.y,7,0,Math.PI*2); ctx.fill();
@@ -1202,7 +1361,7 @@ function draw(now) {
   ctx.restore();
 
   // ---- day/night: dark overlay, flashlight cone, street-light glow, rain, fog ----
-  const dark = darkness();
+  const dark = underground ? Math.max(0.65, darkness()) : darkness();
   if (dark > 0.02) {
     ctx.fillStyle = 'rgba(4,8,28,' + (0.58 * dark).toFixed(3) + ')';
     ctx.fillRect(0, 0, 600, 400);
@@ -1219,7 +1378,7 @@ function draw(now) {
     ctx.beginPath(); ctx.arc(px, py, 85, 0, Math.PI * 2); ctx.fill();
     // street lights glow through the dark
     const glx = Math.floor(camX / 320) * 320, gly = Math.floor(camY / 320) * 320;
-    for (let x = glx - 320; x < camX + 700; x += 320) for (let y = gly - 320; y < camY + 500; y += 320) {
+    for (let x = underground ? camX + 9999 : glx - 320; x < camX + 700; x += 320) for (let y = gly - 320; y < camY + 500; y += 320) {
       const sx = x - 55 - camX, sy = y - 55 - camY;
       const grad = ctx.createRadialGradient ? ctx.createRadialGradient(sx, sy, 2, sx, sy, 70) : null;
       if (grad && grad.addColorStop) {
@@ -1230,9 +1389,9 @@ function draw(now) {
       ctx.beginPath(); ctx.arc(sx, sy, 70, 0, Math.PI * 2); ctx.fill();
     }
   }
-  ctx.fillStyle = currentCity().tint; ctx.fillRect(0, 0, 600, 400);
+  if (!underground) { ctx.fillStyle = currentCity().tint; ctx.fillRect(0, 0, 600, 400); }
   // rain (heavier at night, per-city amount) + drifting fog
-  const rainCount = Math.round((45 + 55 * dark) * currentCity().rain);
+  const rainCount = underground ? 0 : Math.round((45 + 55 * dark) * currentCity().rain);
   ctx.strokeStyle = currentCity().rainColor;
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -1243,7 +1402,7 @@ function draw(now) {
   }
   ctx.stroke();
   ctx.fillStyle = 'rgba(200,220,255,' + (0.05 + 0.07 * dark).toFixed(3) + ')';
-  for (let i = 0; i < Math.round(5 * currentCity().fog); i++) {
+  for (let i = 0; i < (underground ? 3 : Math.round(5 * currentCity().fog)); i++) {
     const fx = ((i * 180 + now * 0.012 * (1 + i * 0.3)) % 800) - 100;
     const fy = 40 + i * 80 + Math.sin(now / 3000 + i) * 14;
     ctx.beginPath(); ctx.ellipse(fx, fy, 150, 26, 0, 0, Math.PI * 2); ctx.fill();
@@ -1257,9 +1416,17 @@ function draw(now) {
   const mmX = wx => Math.max(mm.x + 2, Math.min(mm.x + mm.w - 2, mm.x + mm.w / 2 + (wx - player.x) * mmScale));
   const mmY = wy => Math.max(mm.y + 2, Math.min(mm.y + mm.h - 2, mm.y + mm.h / 2 + (wy - player.y) * mmScale));
   ctx.fillStyle = 'rgba(144,164,174,0.8)';
-  for (const b of nearbyBuildings(player.x, player.y, 800)) ctx.fillRect(mmX(b.x), mmY(b.y), Math.max(2, b.w * mmScale), Math.max(2, b.h * mmScale));
+  if (underground) {
+    ctx.fillStyle = '#37474f'; ctx.fillRect(mm.x + 2, mmY(-185), mm.w - 4, Math.max(4, 370 * mmScale));
+    ctx.fillStyle = '#00e5ff'; ctx.font = 'bold 10px Arial';
+    for (let x = nearestTunnelExitX(player.x) - 960; x <= nearestTunnelExitX(player.x) + 960; x += 960) ctx.fillText('S', mmX(x) - 3, mmY(-150));
+  } else {
+    for (const b of nearbyBuildings(player.x, player.y, 800)) ctx.fillRect(mmX(b.x), mmY(b.y), Math.max(2, b.w * mmScale), Math.max(2, b.h * mmScale));
+    ctx.fillStyle = '#00e5ff'; ctx.font = 'bold 10px Arial';
+    for (const e of nearbySubwayEntrances(player.x, player.y, 800)) ctx.fillText('S', mmX(e.x) - 3, mmY(e.y) + 3);
+  }
   for (const z of zombies) {
-    ctx.fillStyle = z.boss ? '#ff1744' : (z.type === 'runner' ? '#ff9100' : (z.type === 'tank' ? '#a1887f' : (z.type === 'spitter' ? '#1de9b6' : (z.type==='exploder'?'#ff5722':(z.type==='screamer'?'#b39ddb':(z.type==='armored'?'#eceff1':'#ce93d8'))))));
+    ctx.fillStyle = z.boss ? '#ff1744' : (z.type === 'runner' ? '#ff9100' : (z.type === 'tank' ? '#a1887f' : (z.type === 'spitter' ? '#1de9b6' : (z.type==='exploder'?'#ff5722':(z.type==='screamer'?'#b39ddb':(z.type==='armored'?'#eceff1':(z.type==='ghost'?'#e0f7fa':(z.type==='baby'?'#f48fb1':'#ce93d8'))))))));
     ctx.beginPath(); ctx.arc(mmX(z.x), mmY(z.y), z.boss ? 4.5 : 2.5, 0, Math.PI * 2); ctx.fill();
   }
   ctx.fillStyle = '#40c4ff';
@@ -1267,15 +1434,15 @@ function draw(now) {
   ctx.fillStyle = '#00e676';
   ctx.beginPath(); ctx.arc(mm.x + mm.w / 2, mm.y + mm.h / 2, 3.5, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#ffffff'; ctx.font = 'bold 10px Arial';
-  ctx.fillText('MAP ' + (dark > 0.5 ? 'NIGHT' : (dark > 0.1 ? 'DUSK' : 'DAY')), mm.x + 4, mm.y + 12);
-  ctx.font = 'bold 9px Arial'; ctx.fillText(currentCity().name, mm.x + 4, mm.y + mm.h - 4);
+  ctx.fillText(underground ? 'MAP TUNNEL' : 'MAP ' + (dark > 0.5 ? 'NIGHT' : (dark > 0.1 ? 'DUSK' : 'DAY')), mm.x + 4, mm.y + 12);
+  ctx.font = 'bold 9px Arial'; ctx.fillText(underground ? 'SUBWAY TUNNEL' : currentCity().name, mm.x + 4, mm.y + mm.h - 4);
 
   ctx.fillStyle = 'rgba(0,0,0,0.55)';
   ctx.fillRect(12, 12, 462, 58);
   ctx.strokeStyle = 'rgba(255,255,255,0.25)';
   ctx.strokeRect(12, 12, 462, 58);
   ctx.fillStyle = '#ffffff';
-  const hudText = 'v1.4  ' + currentCity().name + '  Score: ' + score + '  Wave: ' + round + '  Kills: ' + roundKills + '/' + killsNeeded() + '  ' + currentWeapon().name + '  Best W' + best.wave + '/' + best.score;
+  const hudText = 'v1.5  ' + (underground ? 'SUBWAY TUNNEL' : currentCity().name) + (hardcore ? ' HARDCORE' : '') + '  Score: ' + score + '  Wave: ' + round + '  Kills: ' + roundKills + '/' + killsNeeded() + '  ' + currentWeapon().name + '  Best W' + activeBest().wave + '/' + activeBest().score;
   let hudSize = 16;
   ctx.font = 'bold ' + hudSize + 'px Arial';
   while (hudSize > 9 && ctx.measureText && ctx.measureText(hudText) && ctx.measureText(hudText).width > 442) {
@@ -1287,9 +1454,9 @@ function draw(now) {
   ctx.fillRect(22, 48, 335, 12);
   ctx.fillStyle = health > 30 ? '#00e676' : '#ff1744';
   ctx.fillRect(22, 48, 335 * Math.max(0, Math.min(maxHealth, health)) / maxHealth, 12);
-  ctx.fillStyle='rgba(0,0,0,0.45)'; ctx.fillRect(12,74,300,20);
-  ctx.fillStyle= dailyDone ? '#00e676' : '#ffee58'; ctx.font='bold 12px Arial';
-  ctx.fillText('DAILY: '+daily.label+' '+Math.min(dailyProgress(),daily.target)+'/'+daily.target+(dailyDone?' DONE':'')+'  ARMOR '+armor+'  GREN '+grenades, 18, 88);
+  ctx.fillStyle='rgba(0,0,0,0.45)'; ctx.fillRect(12,74,462,20);
+  ctx.fillStyle= dailyDone ? '#00e676' : '#ffee58'; ctx.font='bold 11px Arial';
+  ctx.fillText('DAILY: '+daily.label+' '+Math.min(dailyProgress(),daily.target)+'/'+daily.target+(dailyDone?' DONE':'')+'  ARMOR '+armor+'  GREN '+grenades+(hardcore?'  HARDCORE 2x NO REVIVE':('  REVIVE '+(reviveUsedThisWave?'USED':'READY')))+(underground?'  TUNNEL':'  S=SUBWAY'), 18, 88);
 
   const bossNow = zombies.find(z => z.boss);
   if (bossNow && !gameOver) {
@@ -1308,7 +1475,7 @@ function draw(now) {
     ctx.fillStyle = '#ffffff';
     let bannerSub = round % 10 === 0 ? 'The Toxic Queen is coming!'
       : (round % 5 === 0 ? 'The Toxic King is coming!'
-      : (round <= 4 ? 'NEW WEAPON: ' + currentWeapon().name + ' (REX+MAX too) +20hp' : 'Get ready... +20 health'));
+      : (round <= 5 ? 'NEW WEAPON: ' + currentWeapon().name + ' (REX+MAX too) +20hp' : 'Get ready... +20 health'));
     if (round % 2 === 1 && round > 1) bannerSub = 'NOW ENTERING: ' + currentCity().name + '! \u2022 ' + bannerSub;
     ctx.font = (bannerSub.length > 44 ? 15 : 18) + 'px Arial';
     ctx.fillText(bannerSub, 300, 218);
@@ -1325,6 +1492,16 @@ function draw(now) {
 
   if (now < toastUntil && !gameOver){ ctx.fillStyle='rgba(0,0,0,0.65)'; ctx.fillRect(130,318,340,30);
     ctx.fillStyle='#ffee58'; ctx.font='bold 16px Arial'; ctx.textAlign='center'; ctx.fillText(toastText,300,339); ctx.textAlign='left'; }
+  if (downed && !gameOver) {
+    ctx.fillStyle = 'rgba(120,0,0,0.35)'; ctx.fillRect(0, 0, 600, 400);
+    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 34px Arial'; ctx.textAlign = 'center';
+    ctx.fillText('DOWN! ' + teammates[0].name + ' IS REVIVING YOU', 300, 150);
+    ctx.fillStyle = '#37474f'; ctx.fillRect(180, 168, 240, 16);
+    ctx.fillStyle = '#00e676'; ctx.fillRect(180, 168, 240 * Math.min(1, reviveProgress / 3000), 16);
+    ctx.fillStyle = '#ffee58'; ctx.font = 'bold 16px Arial';
+    ctx.fillText('Zombies can knock the revive back!', 300, 210);
+    ctx.textAlign = 'left';
+  }
   if (shopOpen && !gameOver) {
     ctx.fillStyle = 'rgba(0,0,0,0.78)';
     ctx.fillRect(0, 0, 600, 400);
@@ -1386,7 +1563,7 @@ function draw(now) {
     ctx.fillText('Score: ' + score + '  Wave: ' + round + '  Kills: ' + totalKills, 300, 215);
     ctx.font = 'bold 20px Arial';
     ctx.fillStyle = '#ffee58';
-    ctx.fillText((newBest ? 'NEW BEST!  ' : 'BEST:  ') + 'Wave ' + best.wave + '  Score ' + best.score + '  Kills ' + best.kills, 300, 248);
+    ctx.fillText((hardcore ? 'HARDCORE ' : '') + (newBest ? 'NEW BEST!  ' : 'BEST:  ') + 'Wave ' + activeBest().wave + '  Score ' + activeBest().score + '  Kills ' + activeBest().kills, 300, 248);
     ctx.fillStyle = '#ffffff';
     ctx.font = '20px Arial';
     ctx.fillText('Tap to restart', 300, 285);
@@ -1405,10 +1582,13 @@ function draw(now) {
     ctx.textAlign = 'left';
   }
 
-  for (const [btn,label] of (shopOpen||gameOver||paused ? [] : [[GREN_BTN,'GREN '+grenades],[DASH_BTN, now<dashReadyAt?'DASH..':'DASH'],[BUILD_BTN,'BUILD 5']])){
+  const subwayLabel = underground ? 'EXIT S' : (() => { const e = nearestSubwayEntrance(player.x, player.y); return (e && Math.hypot(e.x-player.x,e.y-player.y) <= 80) ? 'ENTER S' : 'SUBWAY'; })();
+  const hardLabel = hardcore ? 'HARDCORE ON' : 'HARDCORE';
+  for (const [btn,label] of (shopOpen||paused ? [] : (gameOver ? [[HARD_BTN,hardLabel]] :
+      [[GREN_BTN,'GREN '+grenades],[DASH_BTN, now<dashReadyAt?'DASH..':'DASH'],[BUILD_BTN,'BUILD 5'],[SUBWAY_BTN,subwayLabel],[HARD_BTN,hardLabel]]))){
     ctx.fillStyle='rgba(0,0,0,0.65)'; ctx.fillRect(btn.x,btn.y,btn.w,btn.h);
     ctx.strokeStyle='rgba(255,255,255,0.45)'; ctx.lineWidth=1; ctx.strokeRect(btn.x,btn.y,btn.w,btn.h);
-    ctx.fillStyle='#ffffff'; ctx.font='bold 13px Arial'; ctx.textAlign='center';
+    ctx.fillStyle='#ffffff'; ctx.font='bold '+(label.length>9?11:13)+'px Arial'; ctx.textAlign='center';
     ctx.fillText(label, btn.x+btn.w/2, btn.y+24); ctx.textAlign='left';
   }
   // pause + sound buttons (always on top)
